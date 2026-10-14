@@ -176,9 +176,9 @@ private fun StatusBar(state: ScanUiState) {
                 style = MaterialTheme.typography.labelMedium,
             )
         }
-        if (state.frameMs > 0) {
-            Text("${state.frameMs} ms/frame", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
-        }
+        val db = state.imageDbSize?.let { "image DB ${"%,d".format(it)} cards" } ?: "no image DB"
+        val timing = if (state.frameMs > 0) "${state.frameMs} ms/frame · " else ""
+        Text("$timing$db", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
     }
 }
 

@@ -144,6 +144,8 @@ private fun Details(s: ScanEntity) {
         Method.SET_AND_NAME.name -> "Title + set code (number not read)"
         Method.TITLE_OVER_NUMBER.name -> "Title + set code (the number read didn't match)"
         Method.TITLE_AND_DETAILS.name -> "Title + artist / © year (most likely printing)"
+        Method.TITLE_AND_IMAGE.name -> "Title + picture (printing by image match)"
+        Method.IMAGE.name -> "Picture only (no readable text)"
         else -> "Title only (printing may differ)"
     }
     val titleCheck = when (s.nameAgrees) {

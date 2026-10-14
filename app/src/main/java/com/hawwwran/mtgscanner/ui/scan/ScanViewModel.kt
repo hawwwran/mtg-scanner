@@ -51,6 +51,8 @@ data class ScanUiState(
     val galleryBusy: Boolean = false,
     /** OCR + matching time of the last camera frame; shown so slow devices are obvious. */
     val frameMs: Long = 0,
+    /** Entries in the image-hash database; null = not installed (text recognition only). */
+    val imageDbSize: Int? = null,
 )
 
 sealed interface ScanEvent {
@@ -96,6 +98,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             container.catalog.catalog.collect { cat -> _state.update { it.copy(catalogReady = cat != null) } }
         }
         viewModelScope.launch {
+            container.visual.index.collect { index -> _state.update { it.copy(imageDbSize = index?.size) } }
+        }
+        viewModelScope.launch {
             scans.observeAll().collect { list -> _state.update { it.copy(scanCount = list.size) } }
         }
     }
@@ -119,7 +124,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 val bitmap = withContext(Dispatchers.IO) { decodeForScan(ImageDecoder.createSource(resolver, uri)) }
                 val reading = recognizer.read(InputImage.fromBitmap(bitmap, 0))
                 Log.d(TAG, "Gallery OCR:\n${reading.ocrText}")
-                when (val result = recognizer.resolve(reading)) {
+                when (val result = recognizer.resolve(reading, photo = bitmap)) {
                     is Resolution.Found -> {
                         val id = scans.add(result, reading, bitmap, ScanSource.GALLERY)
                         _events.emit(ScanEvent.OpenScan(id))
@@ -148,7 +153,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             // in view; taking it out of view and back retries.
             try {
                 val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
-                when (val result = recognizer.resolve(reading, hints)) {
+                when (val result = recognizer.resolve(reading, hints, frame)) {
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
                     is Resolution.Found -> {
                         val card = result.card
@@ -180,8 +185,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private fun summary(found: Resolution.Found): String {
         val card = found.card
         val price = card.prices.eur?.let { "€$it" } ?: card.prices.usd?.let { "$$it" } ?: "no price"
-        val printing = "${card.set.uppercase()} #${card.collectorNumber}" +
-            if (found.method == Method.COLLECTOR_LINE) "" else " (printing unverified)"
+        val printing = "${card.set.uppercase()} #${card.collectorNumber}" + when (found.method) {
+            Method.COLLECTOR_LINE -> ""
+            Method.TITLE_AND_IMAGE, Method.IMAGE -> " (matched by picture)"
+            else -> " (printing unverified)"
+        }
         return "$printing · $price"
     }
 

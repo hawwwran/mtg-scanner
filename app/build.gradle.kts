@@ -19,6 +19,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Personal app for arm64 phones; ML Kit's native libs for other ABIs would triple the APK.
         ndk { abiFilters += "arm64-v8a" }
+        // Directory holding manifest.json + carddb.sqlite.gz from tools/carddb (static hosting).
+        // Empty: no automatic image-database updates.
+        buildConfigField("String", "CARDDB_URL", "\"\"")
     }
 
     buildTypes {
@@ -53,6 +56,9 @@ android {
     // The on-device recognition test reads the real photos straight from testdata/
     // (gitignored photos + committed expected.tsv), so no copies live in the repo.
     sourceSets["androidTest"].assets.srcDir("../testdata")
+    // The image-hash database from tools/carddb/build_db.py (gitignored). Without it the app
+    // builds fine and image matching stays off.
+    sourceSets["main"].assets.srcDir("../tools/carddb/out/app-assets")
 
     testOptions {
         unitTests.isReturnDefaultValues = true
@@ -90,6 +96,7 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.opencv)
 
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

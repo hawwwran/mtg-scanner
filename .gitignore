@@ -16,7 +16,11 @@ build/
 tools/.venv/
 tools/visual/cache/
 tools/visual/out/
+tools/carddb/cache/
+tools/carddb/out/
 __pycache__/
 
-# Raw test photos are large; testdata/expected.csv describes them
+# Raw test photos and Scryfall reference images are large; testdata/expected.tsv and
+# testdata/hash_golden.tsv describe them
 testdata/photos/
+testdata/refs/

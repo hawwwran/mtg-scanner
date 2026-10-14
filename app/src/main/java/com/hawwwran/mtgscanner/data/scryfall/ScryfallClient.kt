@@ -92,6 +92,8 @@ class ScryfallClient(private val http: OkHttpClient) {
         return cached("c:$set/$number") { url("cards", set, number) }
     }
 
+    suspend fun cardById(id: String): ScryfallCard? = cached("i:$id") { url("cards", id) }
+
     suspend fun cardByName(name: String, set: String?): ScryfallCard? =
         cached("n:$name@${set.orEmpty()}") {
             url("cards", "named").newBuilder()

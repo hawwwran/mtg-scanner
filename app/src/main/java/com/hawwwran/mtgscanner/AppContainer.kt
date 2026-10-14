@@ -10,10 +10,13 @@ import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.CardRecognizer
+import com.hawwwran.mtgscanner.vision.CardDbUpdater
+import com.hawwwran.mtgscanner.vision.VisualDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.opencv.android.OpenCVLoader
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -32,18 +35,24 @@ class AppContainer(app: Application) {
 
     val scryfall = ScryfallClient(http)
     val catalog = CardCatalog(scryfall, File(app.filesDir, "catalog"))
-    val recognizer = CardRecognizer(catalog, scryfall)
+    val visual = VisualDatabase(File(app.filesDir, "carddb"), app.assets)
+    val recognizer = CardRecognizer(catalog, scryfall, visual)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db").build()
     val scans = ScanRepository(db.scans(), File(app.filesDir, "scans"))
 
     init {
+        check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
                 .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
                 .build()
         }
         appScope.launch { catalog.keepFresh() }
+        appScope.launch {
+            visual.initialize()
+            CardDbUpdater(http, visual, BuildConfig.CARDDB_URL).update()
+        }
     }
 }
 

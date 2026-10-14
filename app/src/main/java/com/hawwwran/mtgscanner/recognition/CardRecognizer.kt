@@ -1,5 +1,6 @@
 package com.hawwwran.mtgscanner.recognition
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -9,7 +10,12 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
+import com.hawwwran.mtgscanner.vision.VisualDatabase
+import com.hawwwran.mtgscanner.vision.VisualMatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -36,11 +42,17 @@ enum class Method {
     /** The number read found no card, or a different one; title + set decided instead. */
     TITLE_OVER_NUMBER,
 
+    /** Title + picture compared against that card's printings. */
+    TITLE_AND_IMAGE,
+
     /** Title + artist credit / copyright year (old frames): most likely printing. */
     TITLE_AND_DETAILS,
 
     /** Title only: right card, printing is Scryfall's default and may differ. */
     NAME_ONLY,
+
+    /** No usable text; the picture alone matched a card in the image database. */
+    IMAGE,
 }
 
 sealed interface Resolution {
@@ -48,7 +60,11 @@ sealed interface Resolution {
     data class NotFound(val reason: String) : Resolution
 }
 
-class CardRecognizer(private val catalog: CardCatalog, private val scryfall: ScryfallClient) {
+class CardRecognizer(
+    private val catalog: CardCatalog,
+    private val scryfall: ScryfallClient,
+    private val visual: VisualDatabase,
+) {
 
     val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
@@ -62,8 +78,12 @@ class CardRecognizer(private val catalog: CardCatalog, private val scryfall: Scr
         return FrameReading(lines, parser.parse(lines), cat?.names?.bestMatch(lines))
     }
 
-    /** [hints] adds artist/year small print read in other frames of the same card. */
-    suspend fun resolve(reading: FrameReading, hints: PrintedDetails? = null): Resolution {
+    /**
+     * [hints] adds artist/year small print read in other frames of the same card. [photo]
+     * enables image matching (when the image database is installed) for what text can't pin
+     * down: the printing of a title-only read, or a card with no readable text at all.
+     */
+    suspend fun resolve(reading: FrameReading, hints: PrintedDetails? = null, photo: Bitmap? = null): Resolution {
         val collector = reading.collector
         val ocrName = reading.name
 
@@ -95,10 +115,14 @@ class CardRecognizer(private val catalog: CardCatalog, private val scryfall: Scr
             val default = scryfall.cardByName(ocrName.name, null)
             if (default != null) {
                 val details = reading.details.orElse(hints)
+                imageMatch(photo, default, details)?.let { return Resolution.Found(it, Method.TITLE_AND_IMAGE, nameAgrees = true) }
                 val chosen = if (details.isEmpty) null else chooseByDetails(default, details)
                 return chosen?.let { Resolution.Found(it, Method.TITLE_AND_DETAILS, nameAgrees = true) }
                     ?: Resolution.Found(default, Method.NAME_ONLY, nameAgrees = true)
             }
+        }
+        if (collector?.key == null && ocrName == null) {
+            imageMatch(photo, null, reading.details.orElse(hints))?.let { return Resolution.Found(it, Method.IMAGE, nameAgrees = null) }
         }
         return Resolution.NotFound(
             when {
@@ -109,11 +133,51 @@ class CardRecognizer(private val catalog: CardCatalog, private val scryfall: Scr
         )
     }
 
-    /** Best effort: a failed printings search must not fail a lookup the default printing answers. */
-    private suspend fun chooseByDetails(default: ScryfallCard, details: PrintedDetails): ScryfallCard? {
+    /**
+     * The card the picture shows, if the image database is present and the match is
+     * confident. With [title] (the default printing of a title read) it only chooses among
+     * that card's printings. Best effort: any failure here returns null so the text-based
+     * answer still stands.
+     */
+    private suspend fun imageMatch(photo: Bitmap?, title: ScryfallCard?, details: PrintedDetails): ScryfallCard? {
+        val index = visual.index.value ?: return null
+        if (photo == null) return null
+        val name = title?.name
+        if (name != null && index.printingCount(name) <= 1) return null // nothing to choose between
+        return try {
+            val hit = withContext(Dispatchers.Default) { VisualMatcher(index).match(photo, name) } ?: return null
+            Log.d(TAG, "Image match ${hit.setCode}/${hit.collectorNumber} ${hit.name}: ${hit.distance} bits, name margin ${hit.nameMargin}")
+            if (!VisualMatcher.isConfident(hit, name)) return null
+            val card = if (hit.scryfallId == title?.id) title else scryfall.cardById(hit.scryfallId) ?: return null
+            if (hit.ties.size <= 1) return card
+            // Same-art reprints tie on the picture; the printed small print and the usual
+            // preferences (regular set over promo, oldest first) choose among them.
+            val tied = hit.ties.toSet()
+            val narrow = { printings: List<ScryfallCard> -> printings.filter { it.id in tied } }
+            // Unreadable or misread small print: still prefer a regular printing, then the oldest.
+            chooseByDetails(card, details, narrow) ?: chooseByDetails(card, PrintedDetails(null, null), narrow) ?: card
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide: image matching is an extra on top of the text result (network,
+            // OpenCV and bitmap handling can all fail); any failure must leave that result standing.
+            Log.w(TAG, "Image matching failed", e)
+            null
+        }
+    }
+
+    /**
+     * Best effort: a failed printings search must not fail a lookup the default printing
+     * answers. [narrow] limits the printings considered (e.g. to those the picture allows).
+     */
+    private suspend fun chooseByDetails(
+        default: ScryfallCard,
+        details: PrintedDetails,
+        narrow: (List<ScryfallCard>) -> List<ScryfallCard> = { it },
+    ): ScryfallCard? {
         val oracleId = default.oracleId ?: return null
         return try {
-            PrintingChooser.choose(scryfall.printings(oracleId), details)
+            PrintingChooser.choose(narrow(scryfall.printings(oracleId)), details)
         } catch (e: IOException) {
             Log.w(TAG, "Printings of ${default.name} unavailable", e)
             null

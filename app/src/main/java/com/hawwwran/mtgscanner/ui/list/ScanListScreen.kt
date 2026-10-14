@@ -98,8 +98,12 @@ private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
                 "${scan.setCode.uppercase()} #${scan.collectorNumber} · ${scan.lang.uppercase()} · ${scan.rarity}",
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (scan.method != Method.COLLECTOR_LINE.name) {
-                Text("Printing unverified", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            when (scan.method) {
+                Method.COLLECTOR_LINE.name -> Unit
+                // Reliable up to same-scan twins (e.g. a surge foil and its regular printing).
+                Method.TITLE_AND_IMAGE.name, Method.IMAGE.name ->
+                    Text("Printing matched by picture", style = MaterialTheme.typography.bodySmall)
+                else -> Text("Printing unverified", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
         Text(scan.priceEur?.let(::formatEur) ?: "–", style = MaterialTheme.typography.titleSmall)

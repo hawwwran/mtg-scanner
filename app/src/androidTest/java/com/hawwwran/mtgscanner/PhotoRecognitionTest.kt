@@ -28,7 +28,8 @@ import org.junit.runner.RunWith
  * `none` (nothing readable; returning no card is fine, a wrong card is not).
  *
  * Needs network (Scryfall) and the photos in testdata/photos/, which are not committed.
- * AGP uninstalls the app after the run, so the per-photo report (with raw OCR) is in logcat:
+ * Image matching runs too when the app was built with the bundled database
+ * (tools/carddb/out/app-assets). The per-photo report, with raw OCR, is in logcat:
  * `adb logcat -d -s PhotoRecognitionTest:I`.
  */
 @RunWith(AndroidJUnit4::class)
@@ -45,6 +46,8 @@ class PhotoRecognitionTest {
 
         val container = app.container
         checkNotNull(container.catalog.ensureLoaded()) { "card catalog unavailable (network?)" }
+        container.visual.awaitInitialized()
+        Log.i(TAG, "image database: ${container.visual.index.value?.size ?: "none"}")
 
         // Tab-separated: card names contain commas ("Jace, the Mind Sculptor").
         val rows = testAssets.open("expected.tsv").bufferedReader().readLines().drop(1)
@@ -65,7 +68,7 @@ class PhotoRecognitionTest {
                 val ocrMs = SystemClock.elapsedRealtime() - started
                 val reading = container.recognizer.interpret(text.toOcrLines())
                 val matchMs = SystemClock.elapsedRealtime() - started - ocrMs
-                val result = container.recognizer.resolve(reading)
+                val result = container.recognizer.resolve(reading, photo = bitmap)
 
                 val found = result as? Resolution.Found
                 val exact = found != null && found.card.set == set && found.card.collectorNumber == number

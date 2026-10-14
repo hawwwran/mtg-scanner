@@ -13,6 +13,7 @@ serialization = "1.9.0"
 coroutines = "1.11.0"
 camerax = "1.6.2"
 mlkitText = "16.0.1"
+opencv = "5.0.0"
 coil = "3.2.0"
 junit = "4.13.2"
 androidxJunit = "1.3.0"
@@ -39,6 +40,7 @@ camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cam
 camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitText" }
+opencv = { module = "org.opencv:opencv", version.ref = "opencv" }
 
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
