@@ -1,0 +1,207 @@
+package com.hawwwran.mtgscanner.ui.scan
+
+import android.app.Application
+import android.database.sqlite.SQLiteException
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.common.InputImage
+import com.hawwwran.mtgscanner.MtgScannerApp
+import com.hawwwran.mtgscanner.data.ScanSource
+import com.hawwwran.mtgscanner.data.decodeForScan
+import com.hawwwran.mtgscanner.recognition.DetailsPool
+import com.hawwwran.mtgscanner.recognition.FrameReading
+import com.hawwwran.mtgscanner.recognition.Method
+import com.hawwwran.mtgscanner.recognition.Observation
+import com.hawwwran.mtgscanner.recognition.RepeatGuard
+import com.hawwwran.mtgscanner.recognition.Resolution
+import com.hawwwran.mtgscanner.recognition.ScanVoter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import java.io.IOException
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+data class LastAdded(val id: Long, val title: String, val detail: String)
+
+data class ScanUiState(
+    val catalogReady: Boolean = false,
+    /** What the camera reads right now, e.g. "WHO #311 · Sungrass Prairie". */
+    val liveReading: String = "",
+    val paused: Boolean = false,
+    val torch: Boolean = false,
+    val zoom: Float = 1f,
+    val lastAdded: LastAdded? = null,
+    val scanCount: Int = 0,
+    val galleryBusy: Boolean = false,
+    /** OCR + matching time of the last camera frame; shown so slow devices are obvious. */
+    val frameMs: Long = 0,
+)
+
+sealed interface ScanEvent {
+    data object Added : ScanEvent
+
+    /** An earlier add of the same physical card got its exact printing; not a new card. */
+    data object Upgraded : ScanEvent
+    data class OpenScan(val id: Long) : ScanEvent
+    data class Message(val text: String) : ScanEvent
+}
+
+class ScanViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val container = (app as MtgScannerApp).container
+    private val recognizer = container.recognizer
+    private val scans = container.scans
+
+    private val _state = MutableStateFlow(ScanUiState())
+    val state: StateFlow<ScanUiState> = _state
+
+    private val _events = MutableSharedFlow<ScanEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<ScanEvent> = _events
+
+    private val voter = ScanVoter()
+    private val repeatGuard = RepeatGuard()
+    private val detailsPool = DetailsPool()
+    private val addLock = Mutex()
+    val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    // An OCR task still in flight when the screen closes completes after onCleared shut the
+    // executor down; run its callback inline then, so the frame still gets closed.
+    private val callbackExecutor = Executor { command ->
+        try {
+            analysisExecutor.execute(command)
+        } catch (e: RejectedExecutionException) {
+            command.run()
+        }
+    }
+    val analyzer = CardAnalyzer(recognizer, voter, callbackExecutor, ::onFrame, ::onAccepted)
+
+    init {
+        viewModelScope.launch {
+            container.catalog.catalog.collect { cat -> _state.update { it.copy(catalogReady = cat != null) } }
+        }
+        viewModelScope.launch {
+            scans.observeAll().collect { list -> _state.update { it.copy(scanCount = list.size) } }
+        }
+    }
+
+    fun togglePause() {
+        val paused = !_state.value.paused
+        analyzer.enabled = !paused
+        _state.update { it.copy(paused = paused, liveReading = "") }
+    }
+
+    fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
+
+    fun toggleZoom() = _state.update { it.copy(zoom = if (it.zoom > 1f) 1f else 2f) }
+
+    fun scanFromGallery(uri: Uri) {
+        if (_state.value.galleryBusy) return
+        _state.update { it.copy(galleryBusy = true) }
+        viewModelScope.launch {
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                val bitmap = withContext(Dispatchers.IO) { decodeForScan(ImageDecoder.createSource(resolver, uri)) }
+                val reading = recognizer.read(InputImage.fromBitmap(bitmap, 0))
+                Log.d(TAG, "Gallery OCR:\n${reading.ocrText}")
+                when (val result = recognizer.resolve(reading)) {
+                    is Resolution.Found -> {
+                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY)
+                        _events.emit(ScanEvent.OpenScan(id))
+                    }
+                    is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
+                }
+            } catch (e: Exception) {
+                if (!e.isScanFailure()) throw e
+                Log.w(TAG, "Gallery scan failed", e)
+                _events.emit(ScanEvent.Message("Scan failed: ${e.message}"))
+            } finally {
+                _state.update { it.copy(galleryBusy = false) }
+            }
+        }
+    }
+
+    private fun onFrame(reading: FrameReading, elapsedMs: Long) {
+        detailsPool.add(reading, voter.presenceEpoch)
+        _state.update { it.copy(liveReading = describe(reading), frameMs = elapsedMs) }
+    }
+
+    private fun onAccepted(reading: FrameReading, obs: Observation, frame: Bitmap) {
+        val epoch = voter.presenceEpoch
+        viewModelScope.launch {
+            // A failed card stays accepted in the voter, so it isn't retried every frame while
+            // in view; taking it out of view and back retries.
+            try {
+                val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
+                when (val result = recognizer.resolve(reading, hints)) {
+                    is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
+                    is Resolution.Found -> {
+                        val card = result.card
+                        voter.resolved(obs, card.name)
+                        // Locked so two resolutions finishing together can't both decide "Add"
+                        // before either is recorded.
+                        val (id, upgraded) = addLock.withLock {
+                            val decision = repeatGuard.decide(card.id, card.name, result.method, epoch)
+                            if (decision == RepeatGuard.Decision.Skip) return@launch
+                            val upgradedId = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
+                                ?.takeIf { scans.upgrade(it, result, reading) }
+                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA)
+                            repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
+                            id to (upgradedId != null)
+                        }
+                        val verb = if (upgraded) "Updated" else "Added"
+                        _state.update { it.copy(lastAdded = LastAdded(id, "$verb: ${card.name}", summary(result))) }
+                        _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
+                    }
+                }
+            } catch (e: Exception) {
+                if (!e.isScanFailure()) throw e
+                Log.w(TAG, "Resolving ${obs.collectorKey ?: obs.name} failed", e)
+                _events.emit(ScanEvent.Message("Lookup failed (${e.message}). Show the card again to retry."))
+            }
+        }
+    }
+
+    private fun summary(found: Resolution.Found): String {
+        val card = found.card
+        val price = card.prices.eur?.let { "€$it" } ?: card.prices.usd?.let { "$$it" } ?: "no price"
+        val printing = "${card.set.uppercase()} #${card.collectorNumber}" +
+            if (found.method == Method.COLLECTOR_LINE) "" else " (printing unverified)"
+        return "$printing · $price"
+    }
+
+    private fun describe(reading: FrameReading): String = listOfNotNull(
+        reading.collector?.let { c ->
+            listOfNotNull(c.setCode.uppercase(), c.collectorNumber?.let { "#$it" }, c.lang?.uppercase()).joinToString(" ")
+        },
+        reading.name?.name,
+    ).joinToString(" · ")
+
+    override fun onCleared() {
+        analyzer.enabled = false
+        analysisExecutor.shutdown()
+    }
+
+    private companion object {
+        const val TAG = "ScanViewModel"
+    }
+}
+
+/** Failures a scan can hit at runtime; they become a message instead of crashing the scanner. */
+private fun Exception.isScanFailure() =
+    this is IOException || this is SerializationException || this is MlKitException || this is SQLiteException

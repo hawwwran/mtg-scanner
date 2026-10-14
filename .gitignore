@@ -1,0 +1,22 @@
+*.iml
+.gradle/
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+app/build/
+build/
+*.apk
+*.keystore
+
+# Python tooling: venv and downloaded/derived image data
+tools/.venv/
+tools/visual/cache/
+tools/visual/out/
+__pycache__/
+
+# Raw test photos are large; testdata/expected.csv describes them
+testdata/photos/

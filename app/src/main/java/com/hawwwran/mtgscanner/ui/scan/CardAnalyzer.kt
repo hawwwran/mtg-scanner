@@ -1,0 +1,64 @@
+package com.hawwwran.mtgscanner.ui.scan
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import com.google.mlkit.vision.common.InputImage
+import com.hawwwran.mtgscanner.recognition.CardRecognizer
+import com.hawwwran.mtgscanner.recognition.FrameReading
+import com.hawwwran.mtgscanner.recognition.Observation
+import com.hawwwran.mtgscanner.recognition.ScanVoter
+import com.hawwwran.mtgscanner.recognition.toOcrLines
+import java.util.concurrent.Executor
+
+/**
+ * Continuous-scan frame handler. With `STRATEGY_KEEP_ONLY_LATEST` CameraX withholds the next
+ * frame until this one's [ImageProxy] is closed, so closing only after OCR finishes is what
+ * throttles the pipeline to ML Kit's speed instead of queueing frames.
+ */
+class CardAnalyzer(
+    private val recognizer: CardRecognizer,
+    private val voter: ScanVoter,
+    private val callbackExecutor: Executor,
+    private val onFrame: (FrameReading, elapsedMs: Long) -> Unit,
+    private val onAccepted: (FrameReading, Observation, Bitmap) -> Unit,
+) : ImageAnalysis.Analyzer {
+
+    @Volatile
+    var enabled = true
+
+    @OptIn(ExperimentalGetImage::class)
+    override fun analyze(image: ImageProxy) {
+        val media = image.image
+        if (!enabled || media == null) {
+            image.close()
+            return
+        }
+        val rotation = image.imageInfo.rotationDegrees
+        val started = SystemClock.elapsedRealtime()
+        recognizer.textRecognizer.process(InputImage.fromMediaImage(media, rotation))
+            .addOnCompleteListener(callbackExecutor) { task ->
+                try {
+                    if (task.isSuccessful && enabled) {
+                        val reading = recognizer.interpret(task.result.toOcrLines())
+                        val now = SystemClock.elapsedRealtime()
+                        onFrame(reading, now - started)
+                        val accepted = voter.offer(reading.observation, now)
+                        if (accepted != null) onAccepted(reading, accepted, image.toBitmap().rotated(rotation))
+                    }
+                } finally {
+                    image.close()
+                }
+            }
+    }
+}
+
+fun Bitmap.rotated(degrees: Int): Bitmap {
+    if (degrees == 0) return this
+    val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+    return Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
+}

@@ -1,0 +1,273 @@
+package com.hawwwran.mtgscanner.ui.scan
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.util.Size
+import android.view.MotionEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+@Composable
+fun ScanScreen(
+    onOpenList: () -> Unit,
+    onOpenScan: (Long) -> Unit,
+    vm: ScanViewModel = viewModel(),
+) {
+    val context = LocalContext.current
+    val state by vm.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val haptics = LocalHapticFeedback.current
+    val tone = remember { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }
+    DisposableEffect(Unit) { onDispose { tone.release() } }
+
+    var hasCamera by remember { mutableStateOf(context.hasCameraPermission()) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
+    LaunchedEffect(Unit) { if (!hasCamera) permissionLauncher.launch(Manifest.permission.CAMERA) }
+
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.scanFromGallery(uri)
+    }
+
+    LaunchedEffect(Unit) {
+        vm.events.collect { event ->
+            when (event) {
+                ScanEvent.Added -> {
+                    tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                }
+                // No beep: a second beep for the same card would read as a duplicate.
+                ScanEvent.Upgraded -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                is ScanEvent.OpenScan -> onOpenScan(event.id)
+                // showSnackbar suspends until dismissed; launched separately so it can't delay
+                // the next Added beep. A newer message replaces the one on screen.
+                is ScanEvent.Message -> launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(event.text)
+                }
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (hasCamera) {
+            CameraPreview(vm, torch = state.torch, zoom = state.zoom)
+        } else {
+            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Camera permission is needed for live scanning.", color = Color.White)
+                TextButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Grant") }
+            }
+        }
+
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            StatusBar(state)
+            Spacer(Modifier.weight(1f))
+            state.lastAdded?.let { last ->
+                Column(
+                    Modifier
+                        .padding(horizontal = 12.dp)
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+                        .clickable { onOpenScan(last.id) }
+                        .padding(12.dp),
+                ) {
+                    Text(last.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(last.detail, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Controls(
+                state = state,
+                onGallery = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onTorch = vm::toggleTorch,
+                onZoom = vm::toggleZoom,
+                onPause = vm::togglePause,
+                onList = onOpenList,
+            )
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.Center))
+    }
+}
+
+@Composable
+private fun StatusBar(state: ScanUiState) {
+    val text = when {
+        state.paused -> "Paused"
+        state.liveReading.isNotEmpty() -> state.liveReading
+        else -> "Point at a card: whole card, or close up on the bottom-left line"
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+        if (!state.catalogReady) {
+            Text(
+                "Card list not loaded yet (offline?): bottom-line scanning only",
+                color = Color(0xFFFFC107),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (state.frameMs > 0) {
+            Text("${state.frameMs} ms/frame", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun Controls(
+    state: ScanUiState,
+    onGallery: () -> Unit,
+    onTorch: () -> Unit,
+    onZoom: () -> Unit,
+    onPause: () -> Unit,
+    onList: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilledTonalIconButton(onClick = onGallery, enabled = !state.galleryBusy) {
+            if (state.galleryBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan photo from gallery")
+        }
+        FilledTonalIconButton(onClick = onTorch) {
+            Icon(if (state.torch) Icons.Default.FlashOn else Icons.Default.FlashOff, contentDescription = "Torch")
+        }
+        Button(onClick = onZoom, modifier = Modifier.height(40.dp)) { Text(if (state.zoom > 1f) "2×" else "1×") }
+        FilledTonalIconButton(onClick = onPause) {
+            Icon(
+                if (state.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                contentDescription = if (state.paused) "Resume scanning" else "Pause scanning",
+            )
+        }
+        BadgedBox(badge = { if (state.scanCount > 0) Badge { Text("${state.scanCount}") } }) {
+            FilledTonalIconButton(onClick = onList) {
+                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Scanned cards")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPreview(vm: ScanViewModel, torch: Boolean, zoom: Float) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            // TextureView: composes cleanly with overlays and shows up in screenshots.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            // Tap to focus: close-ups of the collector line sit near the minimum focus distance.
+            setOnTouchListener { view, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val point = meteringPointFactory.createPoint(event.x, event.y)
+                    camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+                    view.performClick()
+                }
+                true
+            }
+        }
+    }
+
+    LaunchedEffect(lifecycleOwner) {
+        val provider = ProcessCameraProvider.awaitInstance(context)
+        // 4:3 at ~1440x1920 upright: enough pixels that the tiny collector line reaches the
+        // ~16 px character height ML Kit wants when the card fills most of the frame.
+        val resolution = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+            )
+            .build()
+        val preview = Preview.Builder().setResolutionSelector(resolution).build()
+            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+        val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(resolution)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+            .also { it.setAnalyzer(vm.analysisExecutor, vm.analyzer) }
+        provider.unbindAll()
+        camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+    }
+    DisposableEffect(lifecycleOwner) {
+        onDispose { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+    }
+    LaunchedEffect(camera, torch) { camera?.cameraControl?.enableTorch(torch) }
+    LaunchedEffect(camera, zoom) { camera?.cameraControl?.setZoomRatio(zoom) }
+
+    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+}
+
+private fun Context.hasCameraPermission() =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

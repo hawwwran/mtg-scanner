@@ -1,0 +1,46 @@
+package com.hawwwran.mtgscanner.recognition
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class RepeatGuardTest {
+
+    private val guard = RepeatGuard()
+
+    @Test
+    fun `first card is added`() {
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `same card in the same presence is skipped`() {
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("who-311", "Sungrass Prairie", Method.NAME_ONLY, 0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `an exact read upgrades an earlier title-only add`() {
+        guard.recorded(7, "mh2-default", "Sungrass Prairie", Method.NAME_ONLY, 0)
+        assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `the same card after removal is a new copy`() {
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 1))
+    }
+
+    @Test
+    fun `a different card is added`() {
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("who-285", "Glacial Fortress", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `two exact reads of different printings with one title are two cards`() {
+        guard.recorded(1, "dom-250", "Forest", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("m19-280", "Forest", Method.COLLECTOR_LINE, 0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("dom-250", "Forest", Method.COLLECTOR_LINE, 0))
+    }
+}
