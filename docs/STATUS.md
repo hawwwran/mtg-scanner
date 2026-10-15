@@ -51,7 +51,9 @@ Last updated: 2026-10-15
 
 ## In progress
 
-- Nothing; next card under the camera.
+- **Decks and the scan toolbar** (user asked 2026-10-15; plan with the user's answers:
+  `docs/plans/decks-and-scan-toolbar.md`). Phase 1 (data: decks, color identity, price age
+  and refresh, Scan DB v3) committed and migrated on the phone; Phase 2 (deck screens) next.
 
 ## Next
 
@@ -72,7 +74,8 @@ Last updated: 2026-10-15
 - Image DB updates from a PHP 8 web host of the user's (its address and FTP login are kept outside
   the repository). `CardDbUpdater` is ready,
   `BuildConfig.CARDDB_URL` still empty. Nothing uploaded yet.
-- Collection features (decks etc.): only after recognition is proven and the user says so.
+- Other collection features (import/export, legality, settings such as "collapse cards in
+  deck"): when the user asks.
 
 ## Working rules for this project
 

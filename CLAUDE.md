@@ -9,8 +9,13 @@ Room, OkHttp, Coil 3) that scans Magic: The Gathering cards. Package `com.hawwwr
 (debug installs as `.debug`). minSdk 31, targetSdk 35, compileSdk 36. arm64-only APK
 (`abiFilters`), since ML Kit's native libs for every ABI triple the size.
 
-Personal project. The user wants recognition proven on real cards before any collection
-features (decks etc.); don't add those unprompted.
+Personal project. Decks are being built on the user's request (2026-10-15,
+`docs/plans/decks-and-scan-toolbar.md`); other collection features only when the user asks.
+
+**In development the app's data is disposable** (the user's call, until they say they keep
+real data in the app): the scan DB may be wiped any time, and a schema change needs no
+hand-written migration (Room's destructive fallback is on). The vivo is the user's real phone:
+nothing outside the app gets touched.
 
 **`docs/STATUS.md` tracks what is done, in progress and planned: read it first, and keep it
 current** (the user asked for it). Designs for bigger work go in `docs/plans/`.
@@ -57,11 +62,18 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   the number after the copyright, artist credit, copyright year; `DetailsPool` collects that
   small print across frames. All of these take plain `OcrLine`s or
   model objects, so they are JVM-testable without ML Kit.
-- `data/scryfall/`: `ScryfallClient` (throttled, in-memory cache) and `CardCatalog` (paper set
+- `data/scryfall/`: `ScryfallClient` (Scryfall's rate limits: 2/s each for search, named,
+  random and collection, 10/s otherwise, a 30 s pause after a 429; in-memory cache) and `CardCatalog` (paper set
   codes, card names and the online-only names to drop from them, cached in files dir, 3-day
   refresh, stale cache used when offline).
 - `data/`: Room `ScanEntity` + `ScanRepository`, which also stores the scan photo (JPEG, long
   side ≤ 2000 px) in files dir.
+  Decks (`DeckEntity`; a scan is one physical card in at most one deck, deleting a deck
+  deletes its scans) via `DeckRepository`; the deck list reads a lighter row (`DeckCard`) that
+  shares the finish and price logic (`PricedCopy`) with `ScanEntity`. Scan rows are updated
+  only through `ScanRepository`, under its lock (upgrade and changePrinting write whole rows),
+  including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
+  `/cards/collection` (75 ids per request); `pricesAt` says when a scan's prices were fetched.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
   throttles frames) and `ScanViewModel`. `ui/list`, `ui/detail`: Compose screens.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and
@@ -114,7 +126,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 2.
+  Scryfall has no EUR price for etched). Scan DB is version 3; Room schemas are exported
+  from v3 on (`app/schemas/`).
 - Image matching runs where text falls short: picking the printing of a title-only read
   (`TITLE_AND_IMAGE`, before the artist/year heuristic) or of a title + set read whose number
   wasn't read or named another card (`titleInSet`: only among that set's printings; showcase

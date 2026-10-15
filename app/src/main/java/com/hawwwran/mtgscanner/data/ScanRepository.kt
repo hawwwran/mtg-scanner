@@ -1,9 +1,12 @@
 package com.hawwwran.mtgscanner.data
 
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.core.graphics.scale
-import com.hawwwran.mtgscanner.data.db.ScanDao
+import androidx.room.withTransaction
+import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.FrameReading
@@ -19,15 +22,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 enum class ScanSource { CAMERA, GALLERY }
 
 enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
 
-/** [scope] outlives the screens: it saves the user's finish picks. */
-class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope: CoroutineScope) {
+/**
+ * Updates of scan rows go through here, under [updates]: upgrade and changePrinting write
+ * whole rows back. [scope] outlives the screens: it saves the user's finish picks.
+ * [freshCards] fetches today's copies of printings by id, a batch at a time.
+ */
+class ScanRepository(
+    private val db: ScanDatabase,
+    private val photoDir: File,
+    scope: CoroutineScope,
+    private val freshCards: (Collection<String>) -> Flow<List<ScryfallCard>>,
+) {
+    private val dao = db.scans()
 
     /** Read-modify-write updates of one scan (upgrade, changePrinting) mustn't interleave. */
     private val updates = Mutex()
@@ -49,6 +64,7 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope
         photo: Bitmap,
         source: ScanSource,
         starLines: Set<StarLine> = setOfNotNull(found.starLine),
+        deckId: Long? = null,
     ): Long {
         val file = withContext(Dispatchers.IO) { savePhoto(photo) }
         val scan = ScanEntity(
@@ -56,9 +72,15 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope
             source = source.name,
             photoPath = file.absolutePath,
             ocrText = reading.ocrText,
-        ).withMatch(found).copy(starLines = StarLine.joinAll(starLines))
+        ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
         try {
-            return dao.insert(scan)
+            return try {
+                dao.insert(scan)
+            } catch (e: SQLiteConstraintException) {
+                // The deck was deleted while the card resolved: keep the card, in Unsorted.
+                if (deckId == null) throw e
+                dao.insert(scan.copy(deckId = null))
+            }
         } catch (e: SQLiteException) {
             withContext(Dispatchers.IO) { file.delete() }
             throw e
@@ -131,6 +153,59 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope
         finishPicks.trySend(FinishPick(id, finish, onFailure))
     }
 
+    /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */
+    suspend fun moveToDeck(id: Long, deckId: Long?): Boolean = updates.withLock {
+        try {
+            dao.moveToDeck(id, deckId)
+            true
+        } catch (e: SQLiteConstraintException) {
+            false
+        }
+    }
+
+    /**
+     * Today's prices for these printings, on every scan of them; a batch is kept even if a later
+     * one fails (that throws). Returns how many printings got prices.
+     */
+    suspend fun refreshPrices(scryfallIds: Collection<String>): Int {
+        var refreshed = 0
+        freshCards(scryfallIds).collect { cards ->
+            updates.withLock {
+                db.withTransaction {
+                    cards.forEach { card ->
+                        val p = PriceColumns(card)
+                        dao.setPrices(card.id, p.eur, p.eurFoil, p.usd, p.usdFoil, p.usdEtched, card.fetchedAt)
+                    }
+                }
+            }
+            refreshed += cards.size
+        }
+        return refreshed
+    }
+
+    /**
+     * Scans from before color identity was stored get it from Scryfall, a batch per request.
+     * Best effort: offline, rate-limited or on a database error it stops, keeping the batches
+     * done, and the next launch goes on; a printing Scryfall no longer has stays unknown.
+     */
+    suspend fun backfillColorIdentity() {
+        try {
+            val ids = dao.scryfallIdsWithoutColorIdentity()
+            if (ids.isEmpty()) return
+            freshCards(ids).collect { cards ->
+                updates.withLock {
+                    db.withTransaction { cards.forEach { dao.setColorIdentity(it.id, wubrg(it.colorIdentity)) } }
+                }
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "Color identity backfill stopped", e)
+        } catch (e: SerializationException) {
+            Log.w(TAG, "Color identity backfill stopped", e)
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "Color identity backfill stopped", e)
+        }
+    }
+
     /** Star lines read after the add, while the card was still in view. */
     suspend fun addStarLines(id: Long, lines: Set<StarLine>) {
         if (lines.isEmpty()) return
@@ -163,6 +238,7 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope
     }
 
     private companion object {
+        const val TAG = "ScanRepository"
         const val MAX_PHOTO_SIDE = 2000
     }
 }
@@ -170,8 +246,18 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File, scope
 /** How the stored match was made, if the name still exists. */
 val ScanEntity.methodEnum: Method? get() = Method.entries.firstOrNull { it.name == method }
 
+/** Scryfall's price strings as the stored columns. */
+private class PriceColumns(card: ScryfallCard) {
+    val eur = card.prices.eur?.toDoubleOrNull()
+    val eurFoil = card.prices.eurFoil?.toDoubleOrNull()
+    val usd = card.prices.usd?.toDoubleOrNull()
+    val usdFoil = card.prices.usdFoil?.toDoubleOrNull()
+    val usdEtched = card.prices.usdEtched?.toDoubleOrNull()
+}
+
 private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
     val card = found.card
+    val prices = PriceColumns(card)
     return copy(
         scryfallId = card.id,
         name = card.name,
@@ -181,12 +267,14 @@ private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
         lang = card.lang,
         rarity = card.rarity,
         imageUrl = card.normalImageUrl,
-        priceEur = card.prices.eur?.toDoubleOrNull(),
-        priceEurFoil = card.prices.eurFoil?.toDoubleOrNull(),
-        priceUsd = card.prices.usd?.toDoubleOrNull(),
-        priceUsdFoil = card.prices.usdFoil?.toDoubleOrNull(),
-        priceUsdEtched = card.prices.usdEtched?.toDoubleOrNull(),
+        priceEur = prices.eur,
+        priceEurFoil = prices.eurFoil,
+        priceUsd = prices.usd,
+        priceUsdFoil = prices.usdFoil,
+        priceUsdEtched = prices.usdEtched,
+        pricesAt = card.fetchedAt,
         finishes = card.finishes.joinToString(","),
+        colorIdentity = wubrg(card.colorIdentity),
         method = found.method.name,
         nameAgrees = found.nameAgrees,
     )

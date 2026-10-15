@@ -75,6 +75,12 @@ android {
     }
 }
 
+// Room writes each schema version here (committed), so a migration can be checked against
+// the schema it must produce.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

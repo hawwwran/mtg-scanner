@@ -2,17 +2,22 @@ package com.hawwwran.mtgscanner.data.scryfall
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -38,6 +43,10 @@ data class ScryfallCard(
     val layout: String? = null,
     /** "nonfoil", "foil", "etched". */
     val finishes: List<String> = emptyList(),
+    /** Color letters ("W", "G"); lands count, since it covers the whole card. */
+    @SerialName("color_identity") val colorIdentity: List<String> = emptyList(),
+    /** When this copy came from Scryfall (decoded); a cached copy keeps its original time. */
+    @Transient val fetchedAt: Long = System.currentTimeMillis(),
 ) {
     val normalImageUrl: String? get() = image { it.normal }
 
@@ -101,8 +110,10 @@ fun List<ScryfallCard>.preferredPrinting(): ScryfallCard? = firstOrNull { !it.pr
 
 /**
  * Minimal Scryfall REST client. Scryfall requires a descriptive User-Agent (set on the shared
- * [OkHttpClient], see AppContainer) and an Accept header, and asks clients to keep ~100 ms
- * between requests; [throttle] enforces that.
+ * [OkHttpClient], see AppContainer) and an Accept header, and enforces rate limits
+ * (https://scryfall.com/docs/api/rate-limits): 2 requests a second for search, named, random
+ * and collection, each on its own, 10 a second for the rest. After a 429 Scryfall limits the
+ * client for 30 s and asks it to stop meanwhile; ignoring 429s can get the app banned.
  */
 class ScryfallClient(private val http: OkHttpClient) {
 
@@ -111,8 +122,11 @@ class ScryfallClient(private val http: OkHttpClient) {
     private val notFound: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val printingsCache = ConcurrentHashMap<String, Printings>()
     private val newestCache = ConcurrentHashMap<String, List<ScryfallCard>>()
-    private val throttle = Mutex()
-    private var lastRequestAt = 0L
+    private val general = Throttle(GENERAL_INTERVAL_MS)
+    private val strict = STRICT_ENDPOINTS.associateWith { Throttle(STRICT_INTERVAL_MS) }
+
+    @Volatile
+    private var limitedUntil = 0L
 
     /** Null for an online-only printing too: a card in hand can't be one (a misread set code can). */
     suspend fun cardByCollector(set: String, number: String, lang: String?): ScryfallCard? {
@@ -123,6 +137,28 @@ class ScryfallClient(private val http: OkHttpClient) {
     }
 
     suspend fun cardById(id: String): ScryfallCard? = cached("i:$id") { url("cards", id) }?.takeUnless { it.digital }
+
+    /**
+     * Fresh copies (today's prices) of the cards with these ids, past the cache: one list per
+     * request of up to 75 (Scryfall's limit), so a caller can keep each before the next fails.
+     * Ids Scryfall no longer knows are left out. Cached copies of the printings are replaced.
+     */
+    fun freshCards(ids: Collection<String>): Flow<List<ScryfallCard>> = flow {
+        for (chunk in ids.distinct().chunked(COLLECTION_MAX)) {
+            val body = json.encodeToString(CollectionRequest.serializer(), CollectionRequest(chunk.map { CollectionId(it) }))
+            val cards = json.decodeFromString<CollectionResponse>(postRequired(url("cards", "collection"), body)).data
+            recache(cards)
+            emit(cards)
+        }
+    }
+
+    private fun recache(fresh: List<ScryfallCard>) {
+        val byId = fresh.associateBy { it.id }
+        fresh.forEach { cardCache["i:${it.id}"] = it }
+        cardCache.replaceAll { _, card -> byId[card.id] ?: card }
+        printingsCache.replaceAll { _, p -> p.copy(cards = p.cards.map { byId[it.id] ?: it }) }
+        newestCache.replaceAll { _, cards -> cards.map { byId[it.id] ?: it } }
+    }
 
     /**
      * Scryfall's preferred printing for a title, or with [set] the one in that set. An online-only
@@ -229,18 +265,26 @@ class ScryfallClient(private val http: OkHttpClient) {
     private suspend fun getRequired(url: HttpUrl): String =
         get(url) ?: throw IOException("Scryfall 404 for ${url.encodedPath}")
 
+    private suspend fun get(url: HttpUrl): String? =
+        execute(Request.Builder().url(url).header("Accept", "application/json").build())
+
+    private suspend fun postRequired(url: HttpUrl, jsonBody: String): String =
+        execute(Request.Builder().url(url).header("Accept", "application/json").post(jsonBody.toRequestBody(JSON)).build())
+            ?: throw IOException("Scryfall 404 for ${url.encodedPath}")
+
     /** Body of a 2xx response, null on 404, throws [IOException] on anything else. */
-    private suspend fun get(url: HttpUrl): String? = withContext(Dispatchers.IO) {
-        throttle.withLock {
-            val wait = lastRequestAt + MIN_INTERVAL_MS - System.currentTimeMillis()
-            if (wait > 0) delay(wait)
-            lastRequestAt = System.currentTimeMillis()
-        }
-        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+    private suspend fun execute(request: Request): String? = withContext(Dispatchers.IO) {
+        val url = request.url
+        if (System.currentTimeMillis() < limitedUntil) throw IOException("Scryfall rate limit: paused for a moment")
+        (strict[url.encodedPath] ?: general).await()
         http.newCall(request).execute().use { response ->
             when {
                 response.isSuccessful -> response.body.string()
                 response.code == 404 -> null
+                response.code == 429 -> {
+                    limitedUntil = System.currentTimeMillis() + RATE_LIMITED_MS
+                    throw IOException("Scryfall rate limit (429) for ${url.encodedPath}: paused for 30 s")
+                }
                 else -> throw IOException("Scryfall ${response.code} for ${url.encodedPath}")
             }
         }
@@ -252,9 +296,35 @@ class ScryfallClient(private val http: OkHttpClient) {
     companion object {
         const val USER_AGENT = "MtgScanner/0.1 (com.hawwwran.mtgscanner)"
         private val BASE = "https://api.scryfall.com/".toHttpUrl()
-        private const val MIN_INTERVAL_MS = 100L
+        private const val GENERAL_INTERVAL_MS = 100L
+        private const val STRICT_INTERVAL_MS = 500L
+        private val STRICT_ENDPOINTS = listOf("/cards/search", "/cards/named", "/cards/random", "/cards/collection")
+        private const val RATE_LIMITED_MS = 30_000L
+        private const val COLLECTION_MAX = 75
+        private val JSON = "application/json".toMediaType()
         private const val MAX_PAGES = 4
         // ~900 online-only cards in 2026 at 175 per page; room to grow.
         private const val ONLINE_ONLY_MAX_PAGES = 20
     }
 }
+
+/** Keeps the requests that go through it [intervalMs] apart. */
+private class Throttle(private val intervalMs: Long) {
+    private val lock = Mutex()
+    private var lastAt = 0L
+
+    suspend fun await() = lock.withLock {
+        val wait = lastAt + intervalMs - System.currentTimeMillis()
+        if (wait > 0) delay(wait)
+        lastAt = System.currentTimeMillis()
+    }
+}
+
+@Serializable
+private data class CollectionId(val id: String)
+
+@Serializable
+private data class CollectionRequest(val identifiers: List<CollectionId>)
+
+@Serializable
+private data class CollectionResponse(val data: List<ScryfallCard>)

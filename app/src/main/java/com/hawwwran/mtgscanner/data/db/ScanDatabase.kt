@@ -3,6 +3,8 @@ package com.hawwwran.mtgscanner.data.db
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -10,13 +12,26 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.hawwwran.mtgscanner.data.Finish
-import com.hawwwran.mtgscanner.data.finishOf
-import com.hawwwran.mtgscanner.recognition.StarLine
+import com.hawwwran.mtgscanner.data.PricedCopy
 import kotlinx.coroutines.flow.Flow
 
-/** One recognised card: the user's photo, what Scryfall matched, and how. */
-@Entity(tableName = "scans")
+/** A named group of scans (a deck). Deleting it deletes its scans. */
+@Entity(tableName = "decks")
+data class DeckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long,
+)
+
+/**
+ * One recognised card: the user's photo, what Scryfall matched, and how. Each scan is one
+ * physical card, so scanning the same card again makes another scan.
+ */
+@Entity(
+    tableName = "scans",
+    foreignKeys = [ForeignKey(entity = DeckEntity::class, parentColumns = ["id"], childColumns = ["deckId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("deckId")],
+)
 data class ScanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val createdAt: Long,
@@ -27,49 +42,34 @@ data class ScanEntity(
     val ocrText: String,
     val scryfallId: String = "",
     val name: String = "",
-    val setCode: String = "",
+    override val setCode: String = "",
     val setName: String = "",
-    val collectorNumber: String = "",
+    override val collectorNumber: String = "",
     val lang: String = "",
     val rarity: String = "",
     val imageUrl: String? = null,
-    val priceEur: Double? = null,
-    val priceEurFoil: Double? = null,
-    val priceUsd: Double? = null,
-    val priceUsdFoil: Double? = null,
-    /** Scryfall has no Cardmarket price for etched foils. */
-    val priceUsdEtched: Double? = null,
+    override val priceEur: Double? = null,
+    override val priceEurFoil: Double? = null,
+    override val priceUsd: Double? = null,
+    override val priceUsdFoil: Double? = null,
+    override val priceUsdEtched: Double? = null,
+    /** When the prices came from Scryfall (epoch ms). */
+    val pricesAt: Long = 0,
     /** [com.hawwwran.mtgscanner.recognition.Method] name. */
     val method: String = "",
     /** Whether the OCR'd title matched the resolved card; null when no title was read. */
     val nameAgrees: Boolean? = null,
-    /** The matched printing's finishes as Scryfall lists them, comma-separated ("nonfoil,foil"). */
-    val finishes: String = "",
+    override val finishes: String = "",
+    override val starLines: String = "",
+    override val finishByHand: String? = null,
+    /** The deck it was scanned into; null = Unsorted. */
+    val deckId: Long? = null,
     /**
-     * Bottom lines read with the foil star (★) in frames of this card ([StarLine.joinAll]);
-     * one counts while it is the matched printing's.
+     * Scryfall's color identity in WUBRG order ("WG"; "" = colorless). Null for scans made
+     * before it was stored, until the backfill fills it in.
      */
-    val starLines: String = "",
-    /** The [Finish] the user picked on the detail screen; null until they pick one. */
-    val finishByHand: String? = null,
-) {
-    // Evidence is stored rather than the result, so a corrected printing re-decides the finish.
-
-    /** The printing's finishes; non-foil and foil when not known (scans from before they were stored). */
-    val finishOptions: List<Finish>
-        get() = finishes.split(',').mapNotNull { f -> Finish.entries.firstOrNull { it.scryfall == f } }
-            .ifEmpty { listOf(Finish.NONFOIL, Finish.FOIL) }
-
-    val starRead: Boolean get() = StarLine.parseAll(starLines).any { it.isOf(setCode, collectorNumber) }
-
-    val finish: Finish get() = finishOf(finishOptions, Finish.entries.firstOrNull { it.name == finishByHand }, starRead)
-
-    val pricesEur: Map<Finish, Double?> get() = mapOf(Finish.NONFOIL to priceEur, Finish.FOIL to priceEurFoil)
-    val pricesUsd: Map<Finish, Double?> get() = mapOf(Finish.NONFOIL to priceUsd, Finish.FOIL to priceUsdFoil, Finish.ETCHED to priceUsdEtched)
-
-    val priceEurOwned: Double? get() = pricesEur[finish]
-    val priceUsdOwned: Double? get() = pricesUsd[finish]
-}
+    val colorIdentity: String? = null,
+) : PricedCopy
 
 @Dao
 interface ScanDao {
@@ -96,11 +96,77 @@ interface ScanDao {
 
     @Query("UPDATE scans SET starLines = :lines WHERE id = :id")
     suspend fun setStarLines(id: Long, lines: String)
+
+    /** [deckId] null = Unsorted. */
+    @Query("SELECT * FROM scans WHERE deckId IS :deckId ORDER BY createdAt DESC")
+    fun observeInDeck(deckId: Long?): Flow<List<ScanEntity>>
+
+    @Query(
+        "SELECT deckId, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
+            "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",
+    )
+    fun observeDeckCards(): Flow<List<DeckCard>>
+
+    @Query("SELECT photoPath FROM scans WHERE deckId = :deckId")
+    suspend fun photosInDeck(deckId: Long): List<String>
+
+    @Query("UPDATE scans SET deckId = :deckId WHERE id = :id")
+    suspend fun moveToDeck(id: Long, deckId: Long?)
+
+    /** Prices belong to the printing: every scan of it gets them. */
+    @Query(
+        "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, priceUsdFoil = :usdFoil, " +
+            "priceUsdEtched = :usdEtched, pricesAt = :at WHERE scryfallId = :scryfallId",
+    )
+    suspend fun setPrices(scryfallId: String, eur: Double?, eurFoil: Double?, usd: Double?, usdFoil: Double?, usdEtched: Double?, at: Long)
+
+    @Query("SELECT DISTINCT scryfallId FROM scans WHERE colorIdentity IS NULL")
+    suspend fun scryfallIdsWithoutColorIdentity(): List<String>
+
+    @Query("UPDATE scans SET colorIdentity = :identity WHERE scryfallId = :scryfallId AND colorIdentity IS NULL")
+    suspend fun setColorIdentity(scryfallId: String, identity: String)
 }
 
-@Database(entities = [ScanEntity::class], version = 2, exportSchema = false)
+/** A scan as the deck list needs it: without the photo and OCR text it doesn't use. */
+data class DeckCard(
+    val deckId: Long?,
+    val colorIdentity: String?,
+    val pricesAt: Long,
+    override val setCode: String,
+    override val collectorNumber: String,
+    override val priceEur: Double?,
+    override val priceEurFoil: Double?,
+    override val priceUsd: Double?,
+    override val priceUsdFoil: Double?,
+    override val priceUsdEtched: Double?,
+    override val finishes: String,
+    override val starLines: String,
+    override val finishByHand: String?,
+) : PricedCopy
+
+@Dao
+interface DeckDao {
+    @Insert
+    suspend fun insert(deck: DeckEntity): Long
+
+    @Query("UPDATE decks SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM decks WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM decks ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<DeckEntity>>
+
+    @Query("SELECT * FROM decks WHERE id = :id")
+    fun observe(id: Long): Flow<DeckEntity?>
+}
+
+@Database(entities = [ScanEntity::class, DeckEntity::class], version = 3)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
+
+    abstract fun decks(): DeckDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -109,6 +175,19 @@ abstract class ScanDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE scans ADD COLUMN finishes TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE scans ADD COLUMN starLines TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE scans ADD COLUMN finishByHand TEXT")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `decks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)")
+                // A column added with REFERENCES is a foreign key like one in CREATE TABLE.
+                db.execSQL("ALTER TABLE scans ADD COLUMN deckId INTEGER REFERENCES decks(id) ON UPDATE NO ACTION ON DELETE CASCADE")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_scans_deckId` ON `scans` (`deckId`)")
+                db.execSQL("ALTER TABLE scans ADD COLUMN colorIdentity TEXT")
+                // Prices were fetched while scanning.
+                db.execSQL("ALTER TABLE scans ADD COLUMN pricesAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE scans SET pricesAt = createdAt")
             }
         }
     }

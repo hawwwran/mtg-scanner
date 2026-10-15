@@ -5,6 +5,7 @@ import androidx.room.Room
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ScanRepository
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
@@ -39,9 +40,13 @@ class AppContainer(app: Application) {
     val recognizer = CardRecognizer(catalog, scryfall, visual)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
-        .addMigrations(ScanDatabase.MIGRATION_1_2)
+        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3)
+        // In development the scans are disposable (the user's call, until they keep real data):
+        // a schema change without a migration wipes them instead of crashing.
+        .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
-    val scans = ScanRepository(db.scans(), File(app.filesDir, "scans"), appScope)
+    val scans = ScanRepository(db, File(app.filesDir, "scans"), appScope, scryfall::freshCards)
+    val decks = DeckRepository(db)
 
     init {
         check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }
@@ -51,6 +56,7 @@ class AppContainer(app: Application) {
                 .build()
         }
         appScope.launch { catalog.keepFresh() }
+        appScope.launch { scans.backfillColorIdentity() }
         appScope.launch {
             visual.initialize()
             CardDbUpdater(http, visual, BuildConfig.CARDDB_URL).update()
