@@ -67,8 +67,9 @@ class CollectorLineParser(private val isKnownSet: (String) -> Boolean) {
     private fun setCandidates(index: Int, line: OcrLine): List<SetCandidate> =
         SET_LINE.findAll(line.text).mapNotNull { m ->
             val code = resolveSetCode(m.groupValues[1]) ?: return@mapNotNull null
-            val lang = LANGUAGES.getValue(m.groupValues[3])
-            // Only a real star: OCR also renders the plain bullet as "*".
+            val lang = PRINTED_LANGUAGES.getValue(m.groupValues[3])
+            // Only a real star: OCR renders both the plain bullet and the star as "*" (SNC*EN on a
+            // foil, 2026-10-15).
             val star = m.groupValues[2].any { it == '★' }
             SetCandidate(index, line.box, m.range, code, lang, star)
         }.toList()
@@ -132,13 +133,13 @@ class CollectorLineParser(private val isKnownSet: (String) -> Boolean) {
     }
 
     companion object {
-        /** Printed language code → Scryfall `lang`. Spanish prints as SP, Japanese as JP. */
-        private val LANGUAGES = mapOf(
+        /** Language code as printed on the set line → Scryfall `lang`. Spanish prints as SP, Japanese as JP. */
+        val PRINTED_LANGUAGES = mapOf(
             "EN" to "en", "DE" to "de", "FR" to "fr", "IT" to "it", "ES" to "es", "SP" to "es",
             "PT" to "pt", "JP" to "ja", "JA" to "ja", "KO" to "ko", "KR" to "ko", "RU" to "ru",
             "CS" to "zhs", "CT" to "zht", "PH" to "ph",
         )
-        private val LANG_ALT = LANGUAGES.keys.joinToString("|")
+        private val LANG_ALT = PRINTED_LANGUAGES.keys.joinToString("|")
 
         // The separator is a bullet (or a star on foils) that OCR renders as almost anything:
         // •, ·, *, ., -, a lone "o"/"e", or drops it.

@@ -197,26 +197,25 @@ class CardRecognizer(
 
     /**
      * The bottom line zoom where it can still add something: the printing (and its star) when it
-     * wasn't read off the card yet. Runs after the text's lookups, reusing their picture match.
+     * wasn't read off the card. Runs after the text's lookups, reusing their picture match.
+     * (Zooming exact reads to settle a "*" separator was tried: the strip read Rocco's foil star
+     * as "*" once and not at all once, so it cost many cards a match for no star.)
      */
     private suspend fun Resolution.zoomed(reading: FrameReading, hints: PrintedDetails?, pictures: Pictures?, known: VisualHit?): Resolution {
-        if (this !is Resolution.Found || method.printingRank >= Method.ZOOMED_LINE.printingRank || method.byHand) return this
-        val zoom = zoom(reading, pictures, known) ?: return this
-        return refinedBy(zoom, reading, hints)
+        if (this !is Resolution.Found || method.byHand || method.printingRank >= Method.ZOOMED_LINE.printingRank) return this
+        val lines = zoom(pictures, known, card.name) ?: return this
+        return refinedBy(lines, reading, hints)
     }
 
-    /** What OCR read off the enlarged bottom-left strip. */
-    private class Zoom(val collector: CollectorInfo?, val text: String)
-
     /**
-     * Reads the card's bottom-left strip, enlarged and straightened, when the frame's own read
-     * lacks the number: at the usual scanning distance that line is about 1 % of the frame, too
-     * small for OCR (docs/plans/bottom-line-zoom.md). Needs the picture to say where the card is
-     * ([known], or a match). Best effort: null when nothing was read or anything failed.
+     * OCR of the card's bottom-left strip, enlarged and straightened: at the usual scanning
+     * distance that line is about 1 % of the frame, too small for OCR (docs/plans/bottom-line-zoom.md).
+     * Needs the picture to say where the card is: [known], or a match restricted to [name], the
+     * card resolved. Best effort: null when nothing was read or anything failed.
      */
-    private suspend fun zoom(reading: FrameReading, pictures: Pictures?, known: VisualHit?): Zoom? {
-        if (pictures == null || reading.collector?.collectorNumber != null) return null
-        val hit = known ?: pictures.of(reading.name?.name) ?: return null
+    private suspend fun zoom(pictures: Pictures?, known: VisualHit?, name: String): List<OcrLine>? {
+        if (pictures == null) return null
+        val hit = known ?: pictures.of(name) ?: return null
         val outline = hit.outline ?: return null
         val lines = try {
             // The strip goes to OCR in the block that made it, its recycling hooked to the task:
@@ -239,46 +238,47 @@ class CardRecognizer(
             Log.w(TAG, "Bottom line zoom failed", e)
             return null
         }
-        val collector = parser(catalog.catalog.value).parse(lines)
-        Log.d(TAG, "Bottom line zoom: ${collector?.key ?: collector?.setCode ?: "nothing"}${if (collector?.starSeparator == true) " ★" else ""}")
-        return Zoom(collector, lines.joinToString("\n") { it.text }).takeIf { lines.isNotEmpty() }
+        return lines.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun Task<Text>.ocrLines(): List<OcrLine> = await().toOcrLines()
 
     /**
-     * Evidence, not the answer: the card stays the one text and picture found. The zoomed number
-     * picks its printing with the checks the number by the copyright gets (unique in the strip's
-     * set, no contradicting artist read, PrintingChooser.byNumber), and only in a set the frames
-     * read, if they read one. Its star counts either way.
+     * Evidence, not the answer: the card stays the one text and picture found. The strip is read
+     * against that card's printings ([ZoomedLine]), only in the set the frames read if they read
+     * one; a printing it pins must pass the small print's veto (PrintingChooser.contradicted), and
+     * its star counts for that printing. Without the complete printings list (offline, rate
+     * limited, cut off) the strip can only confirm the card's own printing, by its exact number.
      */
-    private suspend fun Resolution.Found.refinedBy(zoom: Zoom, reading: FrameReading, hints: PrintedDetails?): Resolution {
-        val line = zoom.collector
-        val noted = copy(zoomText = zoom.text, starLine = starLine ?: line?.starLine)
-        val number = line?.collectorNumber ?: return noted
+    private suspend fun Resolution.Found.refinedBy(lines: List<OcrLine>, reading: FrameReading, hints: PrintedDetails?): Resolution {
+        val noted = copy(zoomText = lines.joinToString("\n") { it.text })
+        if (!ZoomedLine.mayHoldSetLine(lines)) {
+            Log.d(TAG, "Bottom line zoom: no set line")
+            return noted
+        }
+        val complete = fetchPrintings(card)?.takeIf { it.complete }?.cards
+        val printings = complete ?: listOf(card)
         val frameSet = reading.collector?.setCode
-        if (frameSet != null && frameSet != line.setCode) {
-            Log.d(TAG, "Zoomed set ${line.setCode} isn't the frames' $frameSet: dropped")
-            return noted
-        }
-        val printings = fetchPrintings(card)?.cards ?: return noted
-        val inSet = printings.filter { it.set == line.setCode || it.set == line.scryfallSet }
-        val details = reading.details.orElse(hints).copy(collectorNumber = number)
-        val chosen = PrintingChooser.byNumber(inSet, details) ?: run {
-            Log.d(TAG, "Zoomed ${line.setCode} #$number isn't one printing of ${card.name} the small print allows: dropped")
-            return noted
-        }
-        // The physical card's language, when Scryfall has that printing in it.
-        val printing = line.lang?.takeIf { it != chosen.lang }?.let { lang ->
+        val candidates = if (frameSet == null) printings else printings.filter { it.set == frameSet || it.set == "t$frameSet" }
+        val read = ZoomedLine.read(lines, candidates, maxOff = if (complete == null) 0 else 1)
+        val pinned = read?.printing?.takeUnless { PrintingChooser.contradicted(it, candidates, reading.details.orElse(hints)) }
+        Log.d(TAG, "Bottom line zoom: ${read?.set?.uppercase() ?: "no set line of ${card.name}"} ${pinned?.collectorNumber ?: "(no printing)"}${if (read?.star == true) " ★" else ""}")
+        if (read == null || pinned == null) return noted
+        val star = StarLine(pinned.set, pinned.collectorNumber).takeIf { read.star }
+        val samePrinting = pinned.set == card.set && pinned.collectorNumber == card.collectorNumber
+        // The physical card's language, when Scryfall has the printing in it.
+        val printing = if (samePrinting && read.lang == card.lang) {
+            card
+        } else if (read.lang == pinned.lang) {
+            pinned
+        } else {
             try {
-                scryfall.cardByCollector(chosen.set, chosen.collectorNumber, lang)
+                scryfall.cardByCollector(pinned.set, pinned.collectorNumber, read.lang)
             } catch (e: Exception) {
                 if (!e.isIoOrDbFailure()) throw e
                 null
-            }
-        } ?: chosen
-        // The star in the set the printing turned out to be in (the rarity letter may have misled).
-        val star = starLine ?: line.starLine?.let { StarLine(chosen.set, it.number) }
+            } ?: pinned
+        }
         return noted.copy(card = printing, method = Method.ZOOMED_LINE, starLine = star)
     }
 

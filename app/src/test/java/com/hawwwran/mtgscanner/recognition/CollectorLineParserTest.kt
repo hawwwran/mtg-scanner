@@ -55,6 +55,8 @@ class CollectorLineParserTest {
         // The set alone can't tell this card's line from another of the set in view.
         assertNull(parser.parse(listOf(line("DSK ★ EN", 1024)))!!.starLine)
         assertNull(parser.parse(listOf(line("R 0075", 1000), line("DSK • EN", 1024)))!!.starLine)
+        // "*" is both the bullet and the star to OCR: no star.
+        assertNull(parser.parse(listOf(line("R 0075", 1000), line("DSK*EN ANNA PAVLEEVA", 1024)))!!.starLine)
     }
 
     @Test

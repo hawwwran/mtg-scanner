@@ -7,6 +7,7 @@ import org.opencv.core.Mat
 import org.opencv.core.Point
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import org.opencv.imgproc.Imgproc
 
 /**
@@ -162,9 +163,14 @@ class VisualMatcher(private val index: VisualIndex) {
                 if (around !== photo) around.recycle()
             }
             val shifted = Quad(Array(4) { Point(region.pts[it].x - left, region.pts[it].y - top) })
-            CardDetector.bottomLeftStrip(rgb, shifted, upsideDown).tracked().toArgbBitmap()
+            // Twice its size in the frame read best (device runs, 2026-10-15: 3x and sharpening didn't help).
+            val width = (2 * hypot(region.pts[1].x - region.pts[0].x, region.pts[1].y - region.pts[0].y)).toInt()
+                .coerceIn(STRIP_MIN_W, STRIP_MAX_W)
+            CardDetector.bottomLeftStrip(rgb, shifted, upsideDown, width).tracked().toArgbBitmap()
         }
 
+        private const val STRIP_MIN_W = 600
+        private const val STRIP_MAX_W = 1400
         private const val MARGIN = 3
         private const val MIN_SIDE = 16
 

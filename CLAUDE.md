@@ -138,6 +138,11 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
   Scryfall has no EUR price for etched). Scan DB is version 3; Room schemas are exported
   from v3 on (`app/schemas/`).
+- Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
+  picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in
+  the frames' set if read); a pinned printing passes the small print's veto and becomes
+  `Method.ZOOMED_LINE` (rank 1). In the strip the ★ reads as "A"; "*" is no star anywhere (OCR
+  makes it of plain bullets too). `docs/plans/bottom-line-zoom.md`.
 - Image matching runs where text falls short: picking the printing of a title-only read
   (`TITLE_AND_IMAGE`, before the artist/year heuristic) or of a title + set read whose number
   wasn't read or named another card (`titleInSet`: only among that set's printings; showcase

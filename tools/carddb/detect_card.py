@@ -338,11 +338,11 @@ def grabcut_candidates(img_bgr: np.ndarray) -> list[np.ndarray]:
 
 
 # The bottom-left strip OCR reads the collector line from (CardDetector.bottomLeftRegion /
-# bottomLeftStrip): the card's lowest 14 % and 2 % below it, its left 60 %; width fixed, height
-# to the strip's shape (a card is 63 x 88 mm).
+# bottomLeftStrip, VisualMatcher.bottomLeftStrip): the card's lowest 14 % and 2 % below it, its
+# left 60 %; twice its size in the photo, 600-1400 px wide, height to its shape (a card is 63 x 88 mm).
 STRIP_HEIGHT, STRIP_BELOW, STRIP_SKIP_RIGHT = 0.14, 0.02, 0.40
-STRIP_W = 1200
-STRIP_H = int(STRIP_W * (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63))
+STRIP_ASPECT = (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63)
+STRIP_MIN_W, STRIP_MAX_W = 600, 1400
 
 
 def bottom_left_region(quad: np.ndarray, upside_down: bool) -> np.ndarray:
@@ -353,9 +353,12 @@ def bottom_left_region(quad: np.ndarray, upside_down: bool) -> np.ndarray:
 
 
 def bottom_left_strip(img_bgr: np.ndarray, region: np.ndarray, upside_down: bool) -> np.ndarray:
-    dst = np.array([[0, 0], [STRIP_W - 1, 0], [STRIP_W - 1, STRIP_H - 1], [0, STRIP_H - 1]], dtype=np.float32)
-    m = cv2.getPerspectiveTransform(np.asarray(region, dtype=np.float32), dst)
-    strip = cv2.warpPerspective(img_bgr, m, (STRIP_W, STRIP_H), flags=cv2.INTER_CUBIC)
+    r = np.asarray(region, dtype=np.float32)
+    w = int(min(max(2 * float(np.hypot(*(r[1] - r[0]))), STRIP_MIN_W), STRIP_MAX_W))
+    h = int(w * STRIP_ASPECT)
+    dst = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(r, dst)
+    strip = cv2.warpPerspective(img_bgr, m, (w, h), flags=cv2.INTER_CUBIC)
     return cv2.rotate(strip, cv2.ROTATE_180) if upside_down else strip
 
 

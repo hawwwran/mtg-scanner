@@ -45,29 +45,25 @@ Last updated: 2026-10-15
   corrected printing re-decides. Prices everywhere (list, total, detail, scanner banner) follow
   the owned finish. Scan DB version 2 (the phone's development DB was wiped for it). Visual
   foil detection deliberately left out (lighting makes it unreliable).
+- Decks and the post-scan toolbar (`caa361c`, `cffc6eb`, `3b1f09d`;
+  `docs/plans/decks-and-scan-toolbar.md`): decks with colors, combined price and price ages,
+  refresh, scanning into a deck, the toolbar (scan vs original slider, edition sheet, finish
+  chip, delete with Undo). Scryfall's per-endpoint rate limits.
+- Bottom line zoom (`docs/plans/bottom-line-zoom.md`): when the frames don't read the number, the
+  card's bottom-left strip is cut out at twice its size and read against the card's printings;
+  on the test frames 16 printings now come off the card itself and two foils' stars with them,
+  none worse. Open: retro frames (number on the right), and the foil star of some frames (Rocco,
+  SNC) that OCR doesn't read even zoomed (idea: judge the separator's shape in the image).
 - Title + set without the number (`d8ac43e`): the picture chooses among the set's printings of the
   title (showcase, borderless; Elrond `ltr/307` was Scryfall's default `ltr/49`); also when the
   number read named another card and the title won.
 
 ## In progress
 
-- **Decks and the scan toolbar** (user asked 2026-10-15; plan with the user's answers:
-  `docs/plans/decks-and-scan-toolbar.md`). Phase 1 (data: decks, color identity, price age
-  and refresh, Scan DB v3, Scryfall rate limits) in `caa361c`. Phases 2-3 (deck list and deck
-  screens, deck on the card detail, price ages and refresh buttons, scanner's target deck)
-  in `cffc6eb`. Phases 4-5 (post-scan toolbar: image opens a scan vs original slider with the
-  card cut out and straightened, set symbol + number open a two-level edition sheet, finish
-  chip, price with age, trash with Undo) tried on the phone; the fixes after that (Undo offer
-  kept by the view model, crop and set symbol loading) still need a device check.
+- Nothing; next card under the camera.
 
 ## Next
 
-- **Bottom line read rate**: with the card about half the frame width (live sessions on
-  2026-10-15) the collector line was rarely read; title, small print and picture covered, but
-  only the bottom line pins the printing alone (and the foil star; the rainbow-foil Dawn of
-  Hope came out non-foil for this). Implemented on branch `bottom-line-zoom`, not device-tested
-  (`docs/plans/bottom-line-zoom.md`: OCR an enlarged, straightened crop of the card's
-  bottom-left once the picture has its outline; offline the strips show the lines clearly).
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric

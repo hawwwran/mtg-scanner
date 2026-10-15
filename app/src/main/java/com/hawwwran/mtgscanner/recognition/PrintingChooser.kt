@@ -132,15 +132,23 @@ object PrintingChooser {
     fun byNumber(printings: List<ScryfallCard>, details: PrintedDetails): ScryfallCard? {
         val number = details.collectorNumber ?: return null
         val card = printings.singleOrNull { it.hasNumber(number) } ?: return null
+        return card.takeUnless { contradicted(it, printings, details) }
+    }
+
+    /**
+     * Whether the small print read says [card] isn't the printing in hand: an artist credit that
+     * another of [printings] has, or a copyright year that doesn't fit. A garbled credit matches
+     * none and says nothing.
+     */
+    fun contradicted(card: ScryfallCard, printings: List<ScryfallCard>, details: PrintedDetails): Boolean {
         val artist = details.artist
         if (artist != null && card.artist != null && !sameArtist(artist, card.artist) &&
             printings.any { it.artist != null && sameArtist(artist, it.artist) }
         ) {
-            return null
+            return true
         }
         val year = details.copyrightYear
-        if (year != null && yearFits(card, year) == false) return null
-        return card
+        return year != null && yearFits(card, year) == false
     }
 
     /** Whether [details] can tell these printings apart at all: a credit, or a number one of them carries. */

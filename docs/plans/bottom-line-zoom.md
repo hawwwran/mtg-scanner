@@ -1,7 +1,8 @@
 # Bottom line zoom
 
-IMPLEMENTED, NOT DEVICE-TESTED (2026-10-15), on branch `bottom-line-zoom` until a device run shows
-it helps. Written and built while the user was away.
+DONE (2026-10-15): device runs show 16 of the test frames' printings read off the strip, the two
+foils' stars with them, none worse; merged. Retro frames (number on the right) and a sturdier
+foil-star check (below) are open.
 
 ## Why
 
@@ -24,26 +25,28 @@ strip alone. The collector line parser then sees two big lines instead of two ti
   on the right: a second, right-hand strip would be needed for those.
 - Geometry: `CardDetector.bottomLeftRegion` (via `expand`, which maps fractions of the card's
   own frame to the photo; mirrored for an upside-down match), then `bottomLeftStrip` warps it
-  enlarged and upright to 1200 x 446 (the strip's own shape); `detect_card.py` mirrors both.
-  Only the strip's bounding box is converted from the bitmap. Picture matches made during one
-  resolve are kept by restriction (`CardRecognizer.Pictures`), so the zoom's match is the one
-  the printing choice uses, a failed one included.
-- OCR: `TextRecognizer` on the strip, then `CollectorLineParser`.
-- Evidence, not the answer (after review): the card stays the one text and picture found. The
-  zoom runs after the text's lookups, only when the printing wasn't read off the card already,
-  and its number picks the printing with the checks the number by the copyright gets
-  (`PrintingChooser.byNumber`: unique in the strip's set, no contradicting artist read), only in
-  the set the frames read if they read one. That gives `Method.ZOOMED_LINE`, rank 1, so a bottom
-  line the frames read themselves still corrects it. The ★ counts either way (as a `StarLine`,
-  checked against the printing like any other). The strip's text is kept in the scan's OCR text.
+  upright at twice its size in the frame (600-1400 px wide, height to its shape); only the
+  strip's bounding box is converted from the bitmap. `detect_card.py` mirrors both
+  (`StripParityTest` checks the region). Picture matches made during one resolve are kept by
+  restriction (`CardRecognizer.Pictures`), so the zoom's match is the one the printing choice used.
+- Reading: OCR garbles the strip's small font in consistent ways (see the device results), so
+  `ZoomedLine` reads it against the printings of the card already found instead of parsing it
+  blind: the set line is a candidate set's code (look-alikes allowed, closest wins) followed by
+  a language code in capitals; the number is the one on the set line or the line right above
+  it, and counts when one printing of that set is uniquely closest, at most one character off
+  (exactly, when only the card's own printing can be compared: the printings list unavailable).
+- Evidence, not the answer: the card stays the one text and picture found. The zoom runs only
+  when its printing wasn't read off the card, only in the set the frames read if they read one;
+  a pinned printing must pass the small print's veto (`PrintingChooser.contradicted`) and gives
+  `Method.ZOOMED_LINE`, rank 1, so a bottom line the frames read later still corrects it. The
+  strip's language picks the printing's language; its ★ ("A" in the strip) counts for the pinned
+  printing. The strip's text is kept in the scan's OCR text.
 
 ## Where it runs
 
-At first only in `CardRecognizer.resolve`, once per accepted card, when the frame's reading
-has no collector number and a photo is there: the picture match it needs runs on these paths
-anyway (`imageMatch` / `scannedCard`), so the outline can be passed along instead of matching
-again. Later, if it proves itself: every few frames while a title is read without a bottom
-line, so the star and the number pool before the vote completes.
+In `CardRecognizer.resolve`, once per accepted card, after the text's lookups, when the printing
+wasn't read off the card and a photo is there (zooming exact reads to settle the star was tried
+and dropped, see the device results).
 
 ## Offline check (2026-10-15)
 
@@ -53,6 +56,30 @@ full card DB, `detect_card.expand`, cubic warp to the strip size) on the 19 live
 straight, the foil stars included ("C 0037 / WOE★EN", "U 0188 / WOE★EN"), the upside-down
 Dragon Mantle turned upright ("U 0041 / WOT • EN"). The retro Squirrel Sovereign's strip shows
 only "Illus. Ilse Gor… / © 2021 Wizards of the C…": its number is on the right, as expected.
+
+## Device results (2026-10-15)
+
+First run: the strips were read, but OCR garbled the small font in consistent ways ("U 0307 /
+LTR • EN" → "V9397 / LIR EN"; "C 0037 / WOE ★ EN" → "9937 / wOEEN"), so the strict collector
+line parser found nothing. An experiment on the 16 live frames compared strip preparations: twice
+the strip's size in the frame read best (3x, sharpening and grayscale + CLAHE didn't help); "0"
+reads as "9" whatever is done, and on foils the ★ comes out as "A" between set and language
+("WOEAEN"; plain bullets as a space or "I").
+
+So the strip is now read against the printings of the card already found (`ZoomedLine`: the set
+line must carry a language code; look-alikes 0/9/O/Q/D, 1/I/L, T/I/J etc.; a number counts when
+one printing of the set is uniquely closest, at most one character off). Second run: 16
+resolutions came out `via ZOOMED_LINE` (adventure, showcase, Unfinity, upside-down, two foils
+with their ★ ...), every one the same printing the test expects, none worse; misses are the
+expected ones (old frames, the retro Squirrel's number on the right, the split card's sideways
+line) and a few still-garbled strips (Elrond, two rainbow foils).
+
+Live, a foil Rocco (SNC #218): the frames read its separator as "*" once and not at all once, so
+the zoom also runs when the frames read "*" (OCR's reading of both the bullet and the star); the
+strip then read "SNC*EN" once and "SNCEN" once. In the strip "*" has only come from foils so far
+and counts as the star there. The star of that frame style is too small for OCR to read reliably;
+next idea: judge the separator's shape in the strip image (a round dot vs a larger pointed star)
+between the set code's and the language's OCR boxes, instead of asking OCR.
 
 ## Checks
 

@@ -31,7 +31,7 @@ def main() -> None:
             continue
         strip = detect_card.bottom_left_strip(img, detect_card.bottom_left_region(m.quad, m.upside_down), m.upside_down)
         cv2.imwrite(str(args.out / f"{path.stem}.png"), strip)
-        tile = cv2.resize(strip, (detect_card.STRIP_W // 2, detect_card.STRIP_H // 2))
+        tile = cv2.resize(strip, (600, int(600 * detect_card.STRIP_ASPECT)))
         cv2.putText(tile, f"{path.stem} {m.name[:24]} {m.distance}", (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
         tiles.append(tile)
         print(f"{path.name}: {m.name} {m.distance} bits{' upside down' if m.upside_down else ''}")

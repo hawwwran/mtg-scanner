@@ -33,14 +33,12 @@ class Quad(val pts: Array<Point>) {
  */
 object CardDetector {
     // The bottom-left strip: the card's lowest 14 % (and 2 % below it), its left 60 %
-    // (detect_card.py keeps these in step). Width fixed, height to the strip's shape
-    // (a card is 63 x 88 mm), so the text keeps its proportions: ~3x what a card half the frame
-    // wide shows.
+    // (detect_card.py keeps these in step); its height over its width, the card being 63 x 88 mm,
+    // so the text keeps its proportions.
     private const val STRIP_HEIGHT = 0.14
     private const val STRIP_BELOW = 0.02
     private const val STRIP_SKIP_RIGHT = 0.40
-    const val STRIP_W = 1200
-    val STRIP_H = (STRIP_W * (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63)).toInt()
+    private const val STRIP_ASPECT = (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63)
 
     private const val DETECT_SIDE = 1000
     private const val MIN_AREA_FRAC = 0.05
@@ -164,10 +162,10 @@ object CardDetector {
             expand(quad, 0.0, -(1 - STRIP_HEIGHT), -STRIP_SKIP_RIGHT, STRIP_BELOW)
         }
 
-    /** [region] (from [bottomLeftRegion]) straightened, upright and enlarged to [STRIP_W] x [STRIP_H] for OCR. */
-    fun bottomLeftStrip(rgb: Mat, region: Quad, upsideDown: Boolean): Mat {
+    /** [region] (from [bottomLeftRegion]) straightened, upright and enlarged to [width] (height to its shape) for OCR. */
+    fun bottomLeftStrip(rgb: Mat, region: Quad, upsideDown: Boolean, width: Int): Mat {
         // Enlarging, so cubic: warpTo's area downscale is for shrinking.
-        val strip = straightened(rgb, region, STRIP_W, STRIP_H, Imgproc.INTER_CUBIC)
+        val strip = straightened(rgb, region, width, (width * STRIP_ASPECT).toInt(), Imgproc.INTER_CUBIC)
         if (upsideDown) Core.rotate(strip, strip, Core.ROTATE_180)
         return strip
     }
