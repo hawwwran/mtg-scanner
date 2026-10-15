@@ -43,6 +43,8 @@ interface PricedCopy {
     val starLines: String
     /** The [Finish] the user picked; null until they pick one. */
     val finishByHand: String?
+    /** When the prices came from Scryfall (epoch ms). */
+    val pricesAt: Long
 
     /** The printing's finishes; non-foil and foil when not known (scans from before they were stored). */
     val finishOptions: List<Finish>
@@ -58,4 +60,16 @@ interface PricedCopy {
 
     val priceEurOwned: Double? get() = pricesEur[finish]
     val priceUsdOwned: Double? get() = pricesUsd[finish]
+}
+
+/**
+ * What a list of copies adds up to: [eur] sums the owned finishes' prices, [unpriced] copies
+ * have none in EUR (etched), [oldestPricesAt] is the oldest fetch (null when empty).
+ */
+class PriceTotals(copies: List<PricedCopy>) {
+    val owned: List<Finish> = copies.map { it.finish }
+    private val prices = copies.mapIndexed { i, copy -> copy.pricesEur[owned[i]] }
+    val eur: Double = prices.sumOf { it ?: 0.0 }
+    val unpriced: Int = prices.count { it == null }
+    val oldestPricesAt: Long? = copies.minOfOrNull { it.pricesAt }
 }

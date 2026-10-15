@@ -1,5 +1,7 @@
 package com.hawwwran.mtgscanner.data
 
+import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.DeckCard
 import com.hawwwran.mtgscanner.data.db.DeckEntity
@@ -8,6 +10,8 @@ import com.hawwwran.mtgscanner.data.db.ScanEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
@@ -37,24 +41,49 @@ fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>): List<DeckSummary>
 }
 
 private fun summary(deck: DeckEntity?, scans: List<DeckCard>): DeckSummary {
-    val prices = scans.map { it.priceEurOwned }
+    val totals = PriceTotals(scans)
     return DeckSummary(
         deck = deck,
         cards = scans.size,
-        priceEur = prices.sumOf { it ?: 0.0 },
-        unpriced = prices.count { it == null },
+        priceEur = totals.eur,
+        unpriced = totals.unpriced,
         colors = wubrg(scans.flatMap { s -> s.colorIdentity.orEmpty().map { it.toString() } }),
         colorless = scans.isNotEmpty() && scans.all { it.colorIdentity == "" },
-        oldestPricesAt = scans.minOfOrNull { it.pricesAt },
+        oldestPricesAt = totals.oldestPricesAt,
     )
 }
 
 /** Color letters in the usual WUBRG order, each once; anything else dropped. */
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
-class DeckRepository(private val db: ScanDatabase) {
+/** [prefs] keeps the scanner's target deck across restarts. */
+class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences) {
     private val decks = db.decks()
     private val scans = db.scans()
+
+    private val _target = MutableStateFlow(prefs.getLong(TARGET_KEY, UNSORTED_ID).takeIf { it != UNSORTED_ID })
+
+    /** The deck the scanner adds to; null = Unsorted. */
+    val target: StateFlow<Long?> = _target
+
+    /** The flow and the stored value change together: the UI and background checks both set it. */
+    @Synchronized
+    fun setTarget(deckId: Long?) {
+        _target.value = deckId
+        prefs.edit { if (deckId == null) remove(TARGET_KEY) else putLong(TARGET_KEY, deckId) }
+    }
+
+    /** Back to Unsorted, unless the target changed meanwhile (the user picked another). */
+    @Synchronized
+    fun clearTargetIf(deckId: Long) {
+        if (_target.value == deckId) setTarget(null)
+    }
+
+    /** A target deck that no longer exists (deleted, or wiped with the DB) goes back to Unsorted. */
+    suspend fun validateTarget() {
+        val id = target.value ?: return
+        if (decks.get(id) == null) clearTargetIf(id)
+    }
 
     /** Summed off the main thread: every scan change re-reads them all. */
     fun observeSummaries(): Flow<List<DeckSummary>> =
@@ -80,7 +109,14 @@ class DeckRepository(private val db: ScanDatabase) {
         val photos = db.withTransaction {
             scans.photosInDeck(id).also { decks.delete(id) } // cascades to the scans
         }
+        clearTargetIf(id)
         withContext(Dispatchers.IO) { photos.forEach { File(it).delete() } }
     }
 
+    private companion object {
+        const val TARGET_KEY = "target_deck"
+    }
 }
+
+/** Stands for Unsorted (scans in no deck) where a deck id can't be null: routes, keys, prefs. */
+const val UNSORTED_ID = -1L

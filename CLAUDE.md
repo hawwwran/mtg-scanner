@@ -75,7 +75,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
   `/cards/collection` (75 ids per request); `pricesAt` says when a scan's prices were fetched.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
-  throttles frames) and `ScanViewModel`. `ui/list`, `ui/detail`: Compose screens.
+  throttles frames) and `ScanViewModel`. `ui/decks` (deck list, a deck's cards, `DeckPicker`), `ui/detail`: Compose screens.
+  Work that must outlive a screen (refresh, deck changes, deletes) runs through
+  `AppContainer.inBackground`.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and
   `CardDetector` are ports of `tools/carddb/cardhash.py` / `detect_card.py` and must stay in
   step with them. `VisualIndex` holds the hash database in memory; `VisualMatcher` combines

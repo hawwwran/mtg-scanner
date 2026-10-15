@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -60,13 +62,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,6 +75,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hawwwran.mtgscanner.ui.decks.DeckPicker
+import com.hawwwran.mtgscanner.ui.inBackground
+import com.hawwwran.mtgscanner.ui.rememberContainer
+import kotlinx.coroutines.launch
 
 @Composable
 fun ScanScreen(
@@ -128,6 +133,7 @@ fun ScanScreen(
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             StatusBar(state)
+            TargetDeckChip { vm.holdScanning("deck menu", it) }
             Spacer(Modifier.weight(1f))
             state.lastAdded?.let { last ->
                 Column(
@@ -152,6 +158,30 @@ fun ScanScreen(
             )
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.Center))
+    }
+}
+
+/** The deck new scans go into; a menu picks another or makes one. Scanning holds meanwhile. */
+@Composable
+private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    val target by container.decks.target.collectAsStateWithLifecycle()
+    DeckPicker(
+        current = target,
+        onPick = { container.decks.setTarget(it) },
+        onNewDeck = { name ->
+            container.inBackground(context, "Couldn't create the deck") { container.decks.setTarget(container.decks.create(name)) }
+        },
+        onOpenChange = onOpenChange,
+        onDecksLoaded = { decks -> target?.let { id -> if (decks.none { it.id == id }) container.decks.clearTargetIf(id) } },
+    ) { name, open ->
+        AssistChip(
+            onClick = open,
+            label = { Text("Into: ${name ?: "..."} ▾") },
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }
 

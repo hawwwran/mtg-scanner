@@ -10,8 +10,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.hawwwran.mtgscanner.data.UNSORTED_ID
+import com.hawwwran.mtgscanner.ui.decks.DeckScreen
+import com.hawwwran.mtgscanner.ui.decks.DecksScreen
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
-import com.hawwwran.mtgscanner.ui.list.ScanListScreen
+import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
 import com.hawwwran.mtgscanner.ui.theme.MtgScannerTheme
 
@@ -29,14 +32,27 @@ private fun AppNavigation() {
     NavHost(nav, startDestination = "scan") {
         composable("scan") {
             ScanScreen(
-                onOpenList = { nav.navigate("scans") },
+                onOpenList = { nav.navigate("decks") },
                 onOpenScan = { id -> nav.navigate("scans/$id") },
             )
         }
-        composable("scans") {
-            ScanListScreen(
+        composable("decks") {
+            DecksScreen(
+                onBack = { nav.popBackStack() },
+                onOpenDeck = { deckId -> nav.navigate("decks/${deckId ?: UNSORTED_ID}") },
+            )
+        }
+        composable("decks/{deckId}", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
+            val deckId = entry.arguments!!.getLong("deckId").takeIf { it != UNSORTED_ID }
+            val decks = rememberContainer().decks
+            DeckScreen(
+                deckId = deckId,
                 onBack = { nav.popBackStack() },
                 onOpenScan = { id -> nav.navigate("scans/$id") },
+                onScanInto = {
+                    decks.setTarget(deckId)
+                    nav.popBackStack("scan", inclusive = false)
+                },
             )
         }
         composable("scans/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->

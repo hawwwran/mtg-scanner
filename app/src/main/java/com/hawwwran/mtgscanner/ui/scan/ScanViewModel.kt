@@ -16,6 +16,7 @@ import com.hawwwran.mtgscanner.data.UpgradeResult
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.decodeForScan
+import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.recognition.DetailsPool
 import com.hawwwran.mtgscanner.recognition.FrameReading
 import com.hawwwran.mtgscanner.recognition.Method
@@ -38,8 +39,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
-import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -116,8 +115,16 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePause() {
         val paused = !_state.value.paused
-        analyzer.enabled = !paused
+        analyzer.enabled = !paused && holders.isEmpty()
         _state.update { it.copy(paused = paused, liveReading = "") }
+    }
+
+    /** Who holds scanning: while the user picks something (a deck, a printing), no card is added. Main thread only. */
+    private val holders = mutableSetOf<String>()
+
+    fun holdScanning(holder: String, hold: Boolean) {
+        if (hold) holders += holder else holders -= holder
+        analyzer.enabled = !_state.value.paused && holders.isEmpty()
     }
 
     fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
@@ -127,6 +134,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun scanFromGallery(uri: Uri) {
         if (_state.value.galleryBusy) return
         _state.update { it.copy(galleryBusy = true) }
+        val deckId = container.decks.target.value
         viewModelScope.launch {
             try {
                 val resolver = getApplication<Application>().contentResolver
@@ -135,7 +143,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 Log.d(TAG, "Gallery OCR:\n${reading.ocrText}")
                 when (val result = recognizer.resolve(reading, photo = bitmap)) {
                     is Resolution.Found -> {
-                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY)
+                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY, deckId = deckId)
                         _events.emit(ScanEvent.OpenScan(id))
                     }
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
@@ -178,6 +186,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
         // Now: a slow lookup can outlast the two presences the tracker keeps.
         val starLines = stars.linesOf(epoch)
+        // The deck it was accepted into, not whatever the user picks while it resolves.
+        val deckId = container.decks.target.value
         viewModelScope.launch {
             // A failed card stays accepted in the voter, so it isn't retried every frame while
             // in view; taking it out of view and back retries.
@@ -207,7 +217,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             // The user's own pick of the printing stands; nothing changed to announce.
                             if (upgrade == UpgradeResult.KEPT_BY_HAND) return@launch
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
-                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines)
+                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, deckId)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
                             val missed = stars.follow(id, lines, epoch)
                             Triple(id, upgradedId != null, missed)
@@ -268,5 +278,4 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /** Failures a scan can hit at runtime; they become a message instead of crashing the scanner. */
-private fun Exception.isScanFailure() =
-    this is IOException || this is SerializationException || this is MlKitException || this is SQLiteException
+private fun Exception.isScanFailure() = isIoOrDbFailure() || this is MlKitException

@@ -53,7 +53,9 @@ Last updated: 2026-10-15
 
 - **Decks and the scan toolbar** (user asked 2026-10-15; plan with the user's answers:
   `docs/plans/decks-and-scan-toolbar.md`). Phase 1 (data: decks, color identity, price age
-  and refresh, Scan DB v3) committed and migrated on the phone; Phase 2 (deck screens) next.
+  and refresh, Scan DB v3, Scryfall rate limits) in `caa361c`. Phases 2-3 (deck list and deck
+  screens, deck on the card detail, price ages and refresh buttons, scanner's target deck)
+  done and tried on the phone; Phase 4 (post-scan toolbar) next.
 
 ## Next
 

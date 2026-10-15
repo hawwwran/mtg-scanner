@@ -146,8 +146,9 @@ class ScryfallClient(private val http: OkHttpClient) {
     fun freshCards(ids: Collection<String>): Flow<List<ScryfallCard>> = flow {
         for (chunk in ids.distinct().chunked(COLLECTION_MAX)) {
             val body = json.encodeToString(CollectionRequest.serializer(), CollectionRequest(chunk.map { CollectionId(it) }))
-            val cards = json.decodeFromString<CollectionResponse>(postRequired(url("cards", "collection"), body)).data
-            recache(cards)
+            val response = postRequired(url("cards", "collection"), body)
+            // A few hundred KB of JSON per batch: decoded off whatever thread collects.
+            val cards = withContext(Dispatchers.Default) { json.decodeFromString<CollectionResponse>(response).data.also(::recache) }
             emit(cards)
         }
     }

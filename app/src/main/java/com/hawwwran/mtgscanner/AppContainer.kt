@@ -1,6 +1,7 @@
 package com.hawwwran.mtgscanner
 
 import android.app.Application
+import android.content.Context
 import androidx.room.Room
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -46,7 +47,7 @@ class AppContainer(app: Application) {
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
     val scans = ScanRepository(db, File(app.filesDir, "scans"), appScope, scryfall::freshCards)
-    val decks = DeckRepository(db)
+    val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE))
 
     init {
         check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }
@@ -57,6 +58,7 @@ class AppContainer(app: Application) {
         }
         appScope.launch { catalog.keepFresh() }
         appScope.launch { scans.backfillColorIdentity() }
+        appScope.launch { decks.validateTarget() }
         appScope.launch {
             visual.initialize()
             CardDbUpdater(http, visual, BuildConfig.CARDDB_URL).update()

@@ -1,0 +1,186 @@
+package com.hawwwran.mtgscanner.ui.decks
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hawwwran.mtgscanner.data.db.DeckEntity
+import com.hawwwran.mtgscanner.ui.count
+import com.hawwwran.mtgscanner.ui.inBackground
+import com.hawwwran.mtgscanner.ui.rememberContainer
+import com.hawwwran.mtgscanner.ui.rememberIsShown
+import kotlinx.coroutines.launch
+
+/** The five colors as mana-symbol-like dots, in WUBRG order; a grey one for colorless. */
+@Composable
+fun ColorPips(colors: String, colorless: Boolean, size: Dp = 14.dp) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        val shown = if (colors.isEmpty() && colorless) "C" else colors
+        shown.forEach { c ->
+            Box(
+                Modifier.size(size)
+                    .background(PIP_COLORS[c] ?: Color.Gray, CircleShape)
+                    .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape),
+            )
+        }
+    }
+}
+
+// Close to the colors of the printed mana symbols.
+private val PIP_COLORS = mapOf(
+    'W' to Color(0xFFF8F6D8),
+    'U' to Color(0xFF0E68AB),
+    'B' to Color(0xFF2B2421),
+    'R' to Color(0xFFD3202A),
+    'G' to Color(0xFF00733E),
+    'C' to Color(0xFFCBC2BF),
+)
+
+/** Asks for a deck name; confirm is off while it is blank. */
+@Composable
+fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }) },
+        confirmButton = { TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** ⋮ with a deck's Rename and Delete. */
+@Composable
+fun DeckMenuButton(onRename: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck actions") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
+            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+        }
+    }
+}
+
+/** Renames [deck] in the background; [onClose] closes the dialog. */
+@Composable
+fun RenameDeckDialog(deck: DeckEntity, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    DeckNameDialog("Rename deck", deck.name, "Rename", onConfirm = { name ->
+        onClose()
+        container.inBackground(context, "Couldn't rename the deck") { container.decks.rename(deck.id, name) }
+    }, onDismiss = onClose)
+}
+
+/**
+ * Deleting a deck takes its cards with it (the user's choice), so it is confirmed. Done in the
+ * background; [onDeleted] runs once it succeeded, if the screen is still shown.
+ */
+@Composable
+fun DeleteDeckDialog(deck: DeckEntity, cards: Int, onClose: () -> Unit, onDeleted: () -> Unit = {}) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    val scope = rememberCoroutineScope()
+    val isShown = rememberIsShown()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Delete ${deck.name}?") },
+        text = { Text(if (cards == 0) "The deck is empty." else "Its ${count(cards, "card")} are deleted with it.") },
+        confirmButton = {
+            TextButton(onClick = {
+                onClose()
+                val done = container.inBackground(context, "Couldn't delete the deck") { container.decks.delete(deck.id) }
+                scope.launch { if (done.await() != null && isShown()) onDeleted() }
+            }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/**
+ * Picks a deck: Unsorted, one of the decks, or a new one named here ([onNewDeck] gets the
+ * name). [anchor] draws what opens it, given the current deck's name (null while the decks
+ * load) and the opener. [onOpenChange] tells when the menu or the name dialog is up;
+ * [onDecksLoaded] gets each list read (a caller can drop a deck id that is gone).
+ */
+@Composable
+fun DeckPicker(
+    current: Long?,
+    onPick: (Long?) -> Unit,
+    onNewDeck: (String) -> Unit,
+    onOpenChange: (Boolean) -> Unit = {},
+    onDecksLoaded: (List<DeckEntity>) -> Unit = {},
+    anchor: @Composable (name: String?, open: () -> Unit) -> Unit,
+) {
+    val container = rememberContainer()
+    val decksFlow = remember { container.decks.observeAll() }
+    val decks by decksFlow.collectAsStateWithLifecycle(initialValue = null)
+    var menu by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val open = menu || naming
+    LaunchedEffect(open) { onOpenChange(open) }
+    LaunchedEffect(decks) { decks?.let(onDecksLoaded) }
+    DisposableEffect(Unit) { onDispose { onOpenChange(false) } }
+    val name = decks?.let { list -> deckName(list.firstOrNull { it.id == current }) }
+    Box {
+        anchor(name) { menu = true }
+        DeckMenu(
+            expanded = menu,
+            decks = decks.orEmpty(),
+            current = current,
+            onPick = { menu = false; onPick(it) },
+            onNewDeck = { menu = false; naming = true },
+            onDismiss = { menu = false },
+        )
+    }
+    if (naming) {
+        DeckNameDialog("New deck", "", "Create", onConfirm = { naming = false; onNewDeck(it) }, onDismiss = { naming = false })
+    }
+}
+
+/** Unsorted, the decks, and "New deck…"; [onPick] gets null for Unsorted. */
+@Composable
+private fun DeckMenu(expanded: Boolean, decks: List<DeckEntity>, current: Long?, onPick: (Long?) -> Unit, onNewDeck: () -> Unit, onDismiss: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text(mark("Unsorted", current == null)) }, onClick = { onPick(null) })
+        decks.forEach { deck ->
+            DropdownMenuItem(text = { Text(mark(deck.name, current == deck.id)) }, onClick = { onPick(deck.id) })
+        }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("New deck…") }, onClick = onNewDeck)
+    }
+}
+
+private fun mark(label: String, current: Boolean) = if (current) "✓ $label" else label
+
+/** "Unsorted" for scans in no deck. */
+fun deckName(deck: DeckEntity?): String = deck?.name ?: "Unsorted"

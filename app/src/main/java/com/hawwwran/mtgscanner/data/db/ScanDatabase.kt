@@ -53,8 +53,7 @@ data class ScanEntity(
     override val priceUsd: Double? = null,
     override val priceUsdFoil: Double? = null,
     override val priceUsdEtched: Double? = null,
-    /** When the prices came from Scryfall (epoch ms). */
-    val pricesAt: Long = 0,
+    override val pricesAt: Long = 0,
     /** [com.hawwwran.mtgscanner.recognition.Method] name. */
     val method: String = "",
     /** Whether the OCR'd title matched the resolved card; null when no title was read. */
@@ -131,7 +130,7 @@ interface ScanDao {
 data class DeckCard(
     val deckId: Long?,
     val colorIdentity: String?,
-    val pricesAt: Long,
+    override val pricesAt: Long,
     override val setCode: String,
     override val collectorNumber: String,
     override val priceEur: Double?,
@@ -160,6 +159,9 @@ interface DeckDao {
 
     @Query("SELECT * FROM decks WHERE id = :id")
     fun observe(id: Long): Flow<DeckEntity?>
+
+    @Query("SELECT * FROM decks WHERE id = :id")
+    suspend fun get(id: Long): DeckEntity?
 }
 
 @Database(entities = [ScanEntity::class, DeckEntity::class], version = 3)

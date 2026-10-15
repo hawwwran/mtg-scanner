@@ -1,6 +1,6 @@
 # Decks and the scan toolbar
 
-In progress (2026-10-15). The user answered the open questions the same day (see Answers).
+In progress (2026-10-15): Phases 1-3 done. The user answered the open questions the same day (see Answers).
 
 ## What the user asked for
 
@@ -170,9 +170,9 @@ after every run).
    (+ backfill), `pricesAt` and the price refresh (collection endpoint), schema export. JVM
    tests: deck colors (union, WUBRG order, colorless), deck price with unpriced count, price
    age labels.
-2. **Decks and Deck screens**, navigation, Deck row on the detail screen, deck delete dialog,
+2. **Decks and Deck screens** (done), navigation, Deck row on the detail screen, deck delete dialog,
    price ages everywhere, refresh buttons (deck screen, card detail).
-3. **Scanner target deck**: chip, menu, new deck, persisted target; adds go to it.
+3. **Scanner target deck** (done): chip, menu, new deck, persisted target; adds go to it.
 4. **Toolbar**: layout, finish chip, trash + undo, set info in the catalog and set icons
    (coil-svg), the scan vs original slider (also from the detail screen).
 5. **Edition sheet**: shared printings loader, two levels, pause while open; the detail

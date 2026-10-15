@@ -55,7 +55,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.hawwwran.mtgscanner.MtgScannerApp
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
@@ -63,6 +62,12 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.formatEur
+import com.hawwwran.mtgscanner.ui.decks.DeckPicker
+import com.hawwwran.mtgscanner.ui.inBackground
+import com.hawwwran.mtgscanner.ui.rememberContainer
+import com.hawwwran.mtgscanner.ui.rememberIsShown
+import com.hawwwran.mtgscanner.ui.rememberNow
+import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.formatUsd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -78,12 +83,13 @@ import java.util.Date
 @Composable
 fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
     val context = LocalContext.current
-    val container = remember { (context.applicationContext as MtgScannerApp).container }
+    val container = rememberContainer()
     val repo = container.scans
     val scanFlow = remember(id) { repo.observe(id) }
     val scan by scanFlow.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
+    val isShown = rememberIsShown()
     var pickPrinting by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var zoomed by remember { mutableStateOf<Any?>(null) }
@@ -129,7 +135,11 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
                     }
                 }
             }
-            OutlinedButton(onClick = { pickPrinting = true }, enabled = !saving) { Text(if (saving) "Saving printing..." else "Change printing") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { pickPrinting = true }, enabled = !saving) { Text(if (saving) "Saving printing..." else "Change printing") }
+                RefreshPriceButton(s.scryfallId)
+            }
+            DeckButton(s)
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }
@@ -180,10 +190,8 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    scope.launch {
-                        repo.delete(id)
-                        onBack()
-                    }
+                    val done = container.inBackground(context, "Couldn't delete the scan") { repo.delete(id) }
+                    scope.launch { if (done.await() != null && isShown()) onBack() }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
@@ -206,6 +214,7 @@ private fun LabeledImage(label: String, model: Any?, modifier: Modifier, onClick
 
 @Composable
 private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
+    val now by rememberNow()
     val method = when (s.method) {
         Method.COLLECTOR_LINE.name -> "Bottom line (exact printing)"
         Method.SET_AND_NAME.name -> "Title + set code (number not read)"
@@ -234,6 +243,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         "Finish" to finish,
         "Cardmarket" to prices(owned, s.pricesEur, ::formatEur),
         "TCGplayer" to prices(owned, s.pricesUsd, ::formatUsd),
+        "Prices fetched" to formatPriceAge(s.pricesAt, now),
         "Recognised via" to method,
         "Title check" to titleCheck,
         "Scanned" to "${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.createdAt))} · ${s.source.lowercase()}",
@@ -356,6 +366,45 @@ private fun PrintingRow(card: ScryfallCard, current: Boolean, onClick: () -> Uni
             )
         }
     }
+}
+
+/** Which deck the card is in; moves it, also into a deck made here. */
+@Composable
+private fun DeckButton(s: ScanEntity) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    val scope = rememberCoroutineScope()
+    DeckPicker(
+        current = s.deckId,
+        onPick = { deckId ->
+            val moved = container.inBackground(context, "Couldn't move the card") { container.scans.moveToDeck(s.id, deckId) }
+            scope.launch {
+                if (moved.await() == false) Toast.makeText(context, "That deck was just deleted", Toast.LENGTH_LONG).show()
+            }
+        },
+        onNewDeck = { name ->
+            container.inBackground(context, "Couldn't create the deck") { container.scans.moveToDeck(s.id, container.decks.create(name)) }
+        },
+    ) { name, open ->
+        OutlinedButton(onClick = open, enabled = name != null) { Text("Deck: ${name ?: "..."} ▾") }
+    }
+}
+
+/** Today's price of the card's printing (every scan of it gets it); finishes if the screen closes. */
+@Composable
+private fun RefreshPriceButton(scryfallId: String) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    TextButton(onClick = {
+        refreshing = true
+        val done = container.inBackground(context, "Couldn't refresh the price") { container.scans.refreshPrices(listOf(scryfallId)) }
+        scope.launch {
+            done.await()
+            refreshing = false
+        }
+    }, enabled = !refreshing) { Text(if (refreshing) "Refreshing..." else "Refresh price") }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
