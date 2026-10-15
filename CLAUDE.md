@@ -160,7 +160,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 
 ## Conventions
 
-- Commits: identity `hawwwran` on `master`, no AI/co-author trailer.
+- Commits: identity `hawwwran` <github@hawwwran.com> on `master`, no AI/co-author trailer.
+  Remote: `github.com/hawwwran/mtg-scanner` (private). `docs/HANDOFF.md` is the latest session's
+  handoff; `tools/device/` has the device test and UI helpers.
 - `testdata/photos/` and `tools/.venv`, `tools/visual/cache`, `tools/visual/out` are gitignored.
 - `temp/` (gitignored, survives reboots) is for working files: drafts in progress, extra test
   photos (`temp/photos-extra/`, listed in its own `expected.tsv`), no-card images for threshold
