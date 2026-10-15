@@ -29,6 +29,8 @@ data class VisualHit(
      * [VisualMatcher] found it; null for a hit not made from a photo.
      */
     val outline: List<Double>? = null,
+    /** The card lies upside down in [outline] (its top edge is the outline's bottom). */
+    val upsideDown: Boolean = false,
 ) {
     /**
      * Whether the point lies on the card [outline] (convex, clockwise on screen); true without

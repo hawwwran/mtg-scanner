@@ -7,7 +7,9 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
+import com.hawwwran.mtgscanner.data.scryfall.Catalog
 import com.hawwwran.mtgscanner.data.scryfall.Printings
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
@@ -46,8 +48,9 @@ data class FrameReading(
 
 /**
  * [printingRank]: how directly the printing was read. 0 = inferred (picture, small print,
- * Scryfall's default), 1 = a number read without its set (unique among the printings, but a
- * misread digit can land on another), 2 = set + number read. [byPicture]: the picture chose
+ * Scryfall's default), 1 = read once and maybe misread (a number without its set, unique
+ * among the printings; or set + number off one zoomed strip), so a later read can correct it,
+ * 2 = set + number read in the voted frames. [byPicture]: the picture chose
  * the printing (reliable up to same-scan twins, e.g. a surge foil and its regular printing).
  * [byHand]: the user picked the printing on the scan's detail screen.
  */
@@ -63,6 +66,13 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val
 
     /** Title + the number printed after the copyright (frames without a set line): exact printing. */
     TITLE_AND_NUMBER(printingRank = 1),
+
+    /**
+     * Set + number read off an enlarged strip of the card's bottom-left, naming a printing of the
+     * card text and picture found: exact printing, but one read of one strip, so a bottom line
+     * the frames read themselves still corrects it.
+     */
+    ZOOMED_LINE(printingRank = 1),
 
     /** Title + picture compared against that card's printings. */
     TITLE_AND_IMAGE(byPicture = true),
@@ -85,8 +95,17 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val
 }
 
 sealed interface Resolution {
-    /** [starLine]: the bottom line of the text the card was resolved from, if read with the foil star. */
-    data class Found(val card: ScryfallCard, val method: Method, val nameAgrees: Boolean?, val starLine: StarLine? = null) : Resolution
+    /**
+     * [starLine]: the bottom line of the text the card was resolved from, if read with the foil
+     * star. [zoomText]: what OCR read off the enlarged bottom-left strip, kept with the scan.
+     */
+    data class Found(
+        val card: ScryfallCard,
+        val method: Method,
+        val nameAgrees: Boolean?,
+        val starLine: StarLine? = null,
+        val zoomText: String? = null,
+    ) : Resolution
     data class NotFound(val reason: String) : Resolution
 }
 
@@ -98,15 +117,16 @@ class CardRecognizer(
 
     val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
-    suspend fun read(image: InputImage): FrameReading = interpret(textRecognizer.process(image).await().toOcrLines())
+    suspend fun read(image: InputImage): FrameReading = interpret(textRecognizer.process(image).ocrLines())
 
     fun interpret(lines: List<OcrLine>): FrameReading {
         val cat = catalog.catalog.value
-        // Without the set list (first launch offline) accept any well-formed code and let the
-        // Scryfall lookup reject a bad one.
-        val parser = CollectorLineParser { code -> cat?.setCodes?.contains(code) ?: true }
-        return FrameReading(lines, parser.parse(lines), cat?.names?.bestMatch(lines))
+        return FrameReading(lines, parser(cat).parse(lines), cat?.names?.bestMatch(lines))
     }
+
+    // Without the set list (first launch offline) accept any well-formed code and let the
+    // Scryfall lookup reject a bad one.
+    private fun parser(cat: Catalog?) = CollectorLineParser { code -> cat?.setCodes?.contains(code) ?: true }
 
     /**
      * [hints]: small print (artist, year, number) pooled over the frames of the same card. [photo]
@@ -115,26 +135,151 @@ class CardRecognizer(
      * card the text belongs to when another card is in view.
      */
     suspend fun resolve(reading: FrameReading, hints: PrintedDetails? = null, photo: Bitmap? = null): Resolution {
-        val scope = scannedCard(reading, photo)
-        if (scope == null || !scope.narrowed) return resolveText(reading, hints, photo, seen = scope?.card).withStar(reading)
+        val pictures = photo?.takeIf { visual.index.value != null }?.let { Pictures(it) }
+        val scope = scannedCard(reading, pictures)
+        if (scope == null || !scope.narrowed) {
+            return resolveText(reading, hints, pictures).zoomed(reading, hints, pictures, scope?.card).withStar(reading)
+        }
         val title = reading.name?.name
         val titleKept = scope.reading.name?.name == title
         if (!titleKept) Log.d(TAG, "Title $title is another card's; the scanned card reads ${scope.reading.name?.name}")
         // Pooled small print was read over whole frames, the other card's included: kept only when
         // narrowing left this card's title and bottom line as they were (a stray outside line).
         val sameText = titleKept && scope.reading.collector?.key == reading.collector?.key
-        val result = resolveText(scope.reading, hints.takeIf { sameText }, photo, seen = scope.card)
+        val ownHints = hints.takeIf { sameText }
+        return narrowedResult(scope, ownHints, pictures, titleChanged = title != null && !titleKept)
+            .zoomed(scope.reading, ownHints, pictures, scope.card)
+            .withStar(scope.reading)
+    }
+
+    private suspend fun narrowedResult(scope: Scope, hints: PrintedDetails?, pictures: Pictures?, titleChanged: Boolean): Resolution {
+        val result = resolveText(scope.reading, hints, pictures)
         if (result !is Resolution.Found || !result.card.isNamed(scope.card.name)) {
             // The scanned card's own text, narrowed by the picture, names another card or none:
             // a misread on it (a digit of the set line), and the picture is the better witness.
             Log.d(TAG, "Narrowed text gives ${(result as? Resolution.Found)?.card?.name}; picture shows ${scope.card.name}")
             // Without the number read, which is likely the misread itself.
             val details = scope.reading.details.copy(collectorNumber = null)
-            scryfall.cardByName(scope.card.name, null)?.let { return printingOf(it, details, photo, scope.card).copy(nameAgrees = false).withStar(scope.reading) }
+            scryfall.cardByName(scope.card.name, null)?.let { return printingOf(it, details, pictures).copy(nameAgrees = false) }
         }
         // The title the frame read first was another card's: worth a look.
-        val flagged = if (result is Resolution.Found && title != null && !titleKept) result.copy(nameAgrees = false) else result
-        return flagged.withStar(scope.reading)
+        return if (result is Resolution.Found && titleChanged) result.copy(nameAgrees = false) else result
+    }
+
+    /** A picture match outcome: [hit] null when no card was confidently found. */
+    private class Matched(val hit: VisualHit?)
+
+    /**
+     * The picture matches made on one photo during one resolve, by restriction (card name, set),
+     * so no step repeats another's; a match that found nothing is remembered too, one that failed
+     * (memory, OpenCV) isn't. A match to a wider question answers a narrower one its hit fits:
+     * the best of a set of cards is the best of any subset holding it. Not for concurrent use.
+     */
+    private inner class Pictures(val photo: Bitmap) {
+        private val made = HashMap<Pair<String?, String?>, VisualHit?>()
+
+        /** [reuse] false: only this very question's own match (another quad may win it). */
+        suspend fun of(name: String?, set: String? = null, reuse: Boolean = true): VisualHit? {
+            val key = name to set
+            if (key in made) return made[key]
+            if (reuse) wider(name, set)?.let { return it }
+            val matched = pictureOf(photo, name, set) ?: return null
+            made[key] = matched.hit
+            return matched.hit
+        }
+
+        private fun wider(name: String?, set: String?): VisualHit? {
+            if (name == null) return null
+            val fits = { hit: VisualHit -> hit.name == name && (set == null || hit.setCode == set) }
+            return made[null to null]?.takeIf(fits) ?: set?.let { made[name to null]?.takeIf(fits) }
+        }
+    }
+
+    /**
+     * The bottom line zoom where it can still add something: the printing (and its star) when it
+     * wasn't read off the card yet. Runs after the text's lookups, reusing their picture match.
+     */
+    private suspend fun Resolution.zoomed(reading: FrameReading, hints: PrintedDetails?, pictures: Pictures?, known: VisualHit?): Resolution {
+        if (this !is Resolution.Found || method.printingRank >= Method.ZOOMED_LINE.printingRank || method.byHand) return this
+        val zoom = zoom(reading, pictures, known) ?: return this
+        return refinedBy(zoom, reading, hints)
+    }
+
+    /** What OCR read off the enlarged bottom-left strip. */
+    private class Zoom(val collector: CollectorInfo?, val text: String)
+
+    /**
+     * Reads the card's bottom-left strip, enlarged and straightened, when the frame's own read
+     * lacks the number: at the usual scanning distance that line is about 1 % of the frame, too
+     * small for OCR (docs/plans/bottom-line-zoom.md). Needs the picture to say where the card is
+     * ([known], or a match). Best effort: null when nothing was read or anything failed.
+     */
+    private suspend fun zoom(reading: FrameReading, pictures: Pictures?, known: VisualHit?): Zoom? {
+        if (pictures == null || reading.collector?.collectorNumber != null) return null
+        val hit = known ?: pictures.of(reading.name?.name) ?: return null
+        val outline = hit.outline ?: return null
+        val lines = try {
+            // The strip goes to OCR in the block that made it, its recycling hooked to the task:
+            // a result handed back across the dispatcher switch can be dropped on cancellation.
+            val task = withContext(Dispatchers.Default) {
+                val strip = VisualMatcher.bottomLeftStrip(pictures.photo, outline, hit.upsideDown) ?: return@withContext null
+                try {
+                    textRecognizer.process(InputImage.fromBitmap(strip, 0)).also { t -> t.addOnCompleteListener { strip.recycle() } }
+                } catch (e: Exception) {
+                    strip.recycle()
+                    throw e
+                }
+            } ?: return null
+            task.ocrLines()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide, like pictureOf: OpenCV, bitmaps and ML Kit can fail many ways,
+            // and the frame's own read stands without the strip.
+            Log.w(TAG, "Bottom line zoom failed", e)
+            return null
+        }
+        val collector = parser(catalog.catalog.value).parse(lines)
+        Log.d(TAG, "Bottom line zoom: ${collector?.key ?: collector?.setCode ?: "nothing"}${if (collector?.starSeparator == true) " ★" else ""}")
+        return Zoom(collector, lines.joinToString("\n") { it.text }).takeIf { lines.isNotEmpty() }
+    }
+
+    private suspend fun Task<Text>.ocrLines(): List<OcrLine> = await().toOcrLines()
+
+    /**
+     * Evidence, not the answer: the card stays the one text and picture found. The zoomed number
+     * picks its printing with the checks the number by the copyright gets (unique in the strip's
+     * set, no contradicting artist read, PrintingChooser.byNumber), and only in a set the frames
+     * read, if they read one. Its star counts either way.
+     */
+    private suspend fun Resolution.Found.refinedBy(zoom: Zoom, reading: FrameReading, hints: PrintedDetails?): Resolution {
+        val line = zoom.collector
+        val noted = copy(zoomText = zoom.text, starLine = starLine ?: line?.starLine)
+        val number = line?.collectorNumber ?: return noted
+        val frameSet = reading.collector?.setCode
+        if (frameSet != null && frameSet != line.setCode) {
+            Log.d(TAG, "Zoomed set ${line.setCode} isn't the frames' $frameSet: dropped")
+            return noted
+        }
+        val printings = fetchPrintings(card)?.cards ?: return noted
+        val inSet = printings.filter { it.set == line.setCode || it.set == line.scryfallSet }
+        val details = reading.details.orElse(hints).copy(collectorNumber = number)
+        val chosen = PrintingChooser.byNumber(inSet, details) ?: run {
+            Log.d(TAG, "Zoomed ${line.setCode} #$number isn't one printing of ${card.name} the small print allows: dropped")
+            return noted
+        }
+        // The physical card's language, when Scryfall has that printing in it.
+        val printing = line.lang?.takeIf { it != chosen.lang }?.let { lang ->
+            try {
+                scryfall.cardByCollector(chosen.set, chosen.collectorNumber, lang)
+            } catch (e: Exception) {
+                if (!e.isIoOrDbFailure()) throw e
+                null
+            }
+        } ?: chosen
+        // The star in the set the printing turned out to be in (the rarity letter may have misled).
+        val star = starLine ?: line.starLine?.let { StarLine(chosen.set, it.number) }
+        return noted.copy(card = printing, method = Method.ZOOMED_LINE, starLine = star)
     }
 
     /**
@@ -142,10 +287,10 @@ class CardRecognizer(
      * is the card's own (a title can win over another card's bottom line) is up to [StarLine.isOf].
      */
     private fun Resolution.withStar(reading: FrameReading): Resolution =
-        if (this is Resolution.Found) copy(starLine = reading.collector?.starLine) else this
+        if (this is Resolution.Found) copy(starLine = reading.collector?.starLine ?: starLine) else this
 
-    /** [seen]: what the picture already showed of this card, when it was matched on the same photo. */
-    private suspend fun resolveText(reading: FrameReading, hints: PrintedDetails?, photo: Bitmap?, seen: VisualHit? = null): Resolution {
+    /** [pictures]: picture matching on the frame, when it has a photo and the image database is there. */
+    private suspend fun resolveText(reading: FrameReading, hints: PrintedDetails?, pictures: Pictures?): Resolution {
         val collector = reading.collector
         val ocrName = reading.name
         // Artist and year from this frame first (they only veto or weigh); the number, the
@@ -155,7 +300,7 @@ class CardRecognizer(
 
         val number = collector?.collectorNumber
         if (collector != null && number != null) {
-            val card = byCollector(collector, number, ocrName)
+            val card = byCollector(collector, number, ocrName?.name)
             if (card != null) {
                 val agrees = ocrName?.let { card.isNamed(it.name) }
                 // A misread digit can land on a real but different card. Trust an exact
@@ -163,7 +308,7 @@ class CardRecognizer(
                 // sits where the title bar is: rules and flavor text near the bottom can hold
                 // other card names too.
                 if (agrees == false && ocrName.exact && isTitlePosition(ocrName.line, collector)) {
-                    titleInSet(ocrName.name, collector.setCode, Method.TITLE_OVER_NUMBER, details, photo, seen)?.let { return it }
+                    titleInSet(ocrName.name, collector.setCode, Method.TITLE_OVER_NUMBER, details, pictures)?.let { return it }
                 }
                 return Resolution.Found(card, Method.COLLECTOR_LINE, agrees)
             }
@@ -172,18 +317,18 @@ class CardRecognizer(
             // An emblem shares its set with its planeswalker, whose name is its title: the set+name
             // lookups below would find the planeswalker.
             if (reading.isEmblem) {
-                emblemOf(ocrName.name, collector?.setCode)?.let { return printingOf(it, details, photo) }
+                emblemOf(ocrName.name, collector?.setCode)?.let { return printingOf(it, details, pictures) }
             }
             if (collector != null) {
                 // Reaching here with a number means it found no card.
                 val method = if (number != null) Method.TITLE_OVER_NUMBER else Method.SET_AND_NAME
-                titleInSet(ocrName.name, collector.setCode, method, details, photo, seen)?.let { return it }
+                titleInSet(ocrName.name, collector.setCode, method, details, pictures)?.let { return it }
             }
             val default = scryfall.cardByName(ocrName.name, null)
-            if (default != null) return printingOf(default, details, photo, seen)
+            if (default != null) return printingOf(default, details, pictures)
         }
         if (collector?.key == null && ocrName == null) {
-            imageMatch(photo, null, details, null)?.let { return Resolution.Found(it.card, Method.IMAGE, nameAgrees = null) }
+            imageMatch(pictures, null, details, null)?.let { return Resolution.Found(it.card, Method.IMAGE, nameAgrees = null) }
         }
         return Resolution.NotFound(
             when {
@@ -203,11 +348,10 @@ class CardRecognizer(
         set: String,
         method: Method,
         details: PrintedDetails,
-        photo: Bitmap?,
-        seen: VisualHit?,
+        pictures: Pictures?,
     ): Resolution.Found? {
         val inSet = scryfall.cardByName(title, set) ?: return null
-        val shown = imageMatch(photo, inSet, details, null, set = inSet.set, seen = seen)?.card ?: return Resolution.Found(inSet, method, nameAgrees = true)
+        val shown = imageMatch(pictures, inSet, details, null, set = inSet.set)?.card ?: return Resolution.Found(inSet, method, nameAgrees = true)
         // A number that named another card stays on record: the title won over it, worth a look.
         return Resolution.Found(shown, if (method == Method.SET_AND_NAME) Method.TITLE_AND_IMAGE else method, nameAgrees = true)
     }
@@ -226,13 +370,15 @@ class CardRecognizer(
      */
     private class Scope(val reading: FrameReading, val card: VisualHit, val narrowed: Boolean)
 
-    private suspend fun scannedCard(reading: FrameReading, photo: Bitmap?): Scope? {
-        if (photo == null || visual.index.value == null || !mayShowAnotherCard(reading)) return null
-        var card = pictureOf(photo, null) ?: return null
+    private suspend fun scannedCard(reading: FrameReading, pictures: Pictures?): Scope? {
+        if (pictures == null || !mayShowAnotherCard(reading)) return null
+        val photo = pictures.photo
+        var card = pictures.of(null) ?: return null
         val title = reading.name
         if (title != null && !card.covers(title.line.box)) {
             // A card behind overlaps the front one; cards side by side don't.
-            val titleCard = pictureOf(photo, title.name)?.takeIf { it.covers(title.line.box) && it.apartFrom(card) }
+            // Its own search: the unrestricted match may be this very card's other copy.
+            val titleCard = pictures.of(title.name, reuse = false)?.takeIf { it.covers(title.line.box) && it.apartFrom(card) }
             if (titleCard != null && titleCard.offCentre(photo) < card.offCentre(photo)) card = titleCard
         }
         // The scanned card is the one the camera points at. A matched card off to the side means
@@ -248,11 +394,11 @@ class CardRecognizer(
      * Secret Lair keeps its own and a rarity letter can be misread: the other set is tried too,
      * and the one agreeing with the title wins.
      */
-    private suspend fun byCollector(collector: CollectorInfo, number: String, title: NameMatch?): ScryfallCard? {
+    private suspend fun byCollector(collector: CollectorInfo, number: String, title: String?): ScryfallCard? {
         var first: ScryfallCard? = null
         for (set in listOf(collector.scryfallSet, collector.setCode).distinct()) {
             val card = scryfall.cardByCollector(set, number, collector.lang) ?: continue
-            if (title == null || card.isNamed(title.name)) return card
+            if (title == null || card.isNamed(title)) return card
             if (first == null) first = card
         }
         return first
@@ -301,15 +447,15 @@ class CardRecognizer(
 
     /**
      * The card the picture confidently shows (restricted to [name]'s printings when given, in
-     * [set] if that's given too), with its outline. Null otherwise, also on any failure: the text
-     * read then stands.
+     * [set] if that's given too), with its outline: [Matched.hit] null when there is none. Null
+     * when matching failed (memory, OpenCV): the text read then stands, and a retry may work.
      */
-    private suspend fun pictureOf(photo: Bitmap, name: String?, set: String? = null): VisualHit? {
-        val index = visual.index.value ?: return null
+    private suspend fun pictureOf(photo: Bitmap, name: String?, set: String? = null): Matched? {
+        val index = visual.index.value ?: return Matched(null)
         return try {
-            val hit = withContext(Dispatchers.Default) { VisualMatcher(index).match(photo, name, set) } ?: return null
+            val hit = withContext(Dispatchers.Default) { VisualMatcher(index).match(photo, name, set) } ?: return Matched(null)
             Log.d(TAG, "Image match ${hit.setCode}/${hit.collectorNumber} ${hit.name}: ${hit.distance} bits, name margin ${hit.nameMargin}")
-            hit.takeIf { VisualMatcher.isConfident(it, name) }
+            Matched(hit.takeIf { VisualMatcher.isConfident(it, name) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -320,7 +466,7 @@ class CardRecognizer(
     }
 
     /** The printing of a title read: the number by the copyright, the picture, then the small print. */
-    private suspend fun printingOf(default: ScryfallCard, details: PrintedDetails, photo: Bitmap?, seen: VisualHit? = null): Resolution.Found =
+    private suspend fun printingOf(default: ScryfallCard, details: PrintedDetails, pictures: Pictures?): Resolution.Found =
         coroutineScope {
             // Fetched at most once (a failure isn't retried and timed out again by each step that
             // wants the list). With a number read the list is needed for sure, so the search
@@ -329,7 +475,7 @@ class CardRecognizer(
             val printings = async(start = CoroutineStart.LAZY) { fetchPrintings(default) }
             try {
                 if (details.collectorNumber != null) printings.start()
-                val byImage = imageMatch(photo, default, details, printings, seen = seen)
+                val byImage = imageMatch(pictures, default, details, printings)
                 val byNumber = details.collectorNumber?.let { printings.await()?.takeIf { it.complete } }
                     ?.let { PrintingChooser.byNumber(it.cards, details) }
                 // A number read off the card beats a picture's similarity. A picture "decisive"
@@ -359,28 +505,25 @@ class CardRecognizer(
     /**
      * The card the picture shows, if the image database is present and the match is
      * confident. With [title] (the default printing of a title read, whose [printings] are
-     * passed along) it only chooses among that card's printings, in [set] if given. [seen]: a
-     * confident match already made on this photo, used when it fits instead of matching again.
-     * Best effort: any failure here returns null so the text-based answer still stands.
+     * passed along) it only chooses among that card's printings, in [set] if given. Best effort:
+     * any failure here returns null so the text-based answer still stands.
      */
     private suspend fun imageMatch(
-        photo: Bitmap?,
+        pictures: Pictures?,
         title: ScryfallCard?,
         details: PrintedDetails,
         printings: Deferred<Printings?>?,
         set: String? = null,
-        seen: VisualHit? = null,
     ): ImageChoice? {
         val index = visual.index.value ?: return null
-        if (photo == null) return null
+        if (pictures == null) return null
         val name = title?.name
         if (name != null && index.printingCount(name, set) <= 1) return null // nothing to choose between
         return try {
-            // The best of all entries, when it is in the subset, is the best of the subset too.
-            val hit = seen?.takeIf { it.name == name && (set == null || it.setCode == set) } ?: pictureOf(photo, name, set) ?: return null
+            val hit = pictures.of(name, set) ?: return null
             val card = if (hit.scryfallId == title?.id) title else scryfall.cardById(hit.scryfallId) ?: return null
-            // A match reused from the whole photo tied across all sets.
-            val tied = (if (set != null && hit === seen) index.tiesIn(hit, set) else hit.ties).toSet()
+            // A match reused from a wider question tied across all sets.
+            val tied = (if (set != null) index.tiesIn(hit, set) else hit.ties).toSet()
             if (tied.size <= 1) return ImageChoice(card, tied)
             // Same-art reprints tie on the picture; the printed small print and the usual
             // preferences (regular set over promo, oldest first) choose among them.

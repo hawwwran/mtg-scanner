@@ -32,6 +32,9 @@ takes a minute. Output in `out/`: `carddb.sqlite`, `carddb.sqlite.gz` and `manif
   `--negatives DIR` runs images without cards, to check the acceptance thresholds against
   accidental matches; `--extra DIR` adds photos listed in `DIR/expected.tsv` (e.g.
   `temp/photos-extra`). Mirrors `VisualMatcher.kt`.
+- `bottom_strips.py`: cuts the bottom-left strip the app OCRs for the collector line out of
+  photos (`CardDetector.bottomLeftStrip`) and writes a contact sheet, to see what the zoomed
+  OCR gets (`docs/plans/bottom-line-zoom.md`).
 
 ## How matching works
 

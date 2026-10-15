@@ -182,6 +182,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         Method.SET_AND_NAME.name -> "Title + set code (number not read)"
         Method.TITLE_OVER_NUMBER.name -> "Title + set code (the number read didn't match)"
         Method.TITLE_AND_NUMBER.name -> "Title + number by the copyright (exact printing)"
+        Method.ZOOMED_LINE.name -> "Bottom line read zoomed in (exact printing)"
         Method.TITLE_AND_DETAILS.name -> "Title + small print (most likely printing)"
         Method.TITLE_AND_IMAGE.name -> "Title + picture (printing by image match)"
         Method.IMAGE.name -> "Picture only (no readable text)"

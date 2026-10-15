@@ -337,6 +337,28 @@ def grabcut_candidates(img_bgr: np.ndarray) -> list[np.ndarray]:
     return [expand(q, -i, -i, -i, -i) / scale for i in SLEEVE_INSETS]
 
 
+# The bottom-left strip OCR reads the collector line from (CardDetector.bottomLeftRegion /
+# bottomLeftStrip): the card's lowest 14 % and 2 % below it, its left 60 %; width fixed, height
+# to the strip's shape (a card is 63 x 88 mm).
+STRIP_HEIGHT, STRIP_BELOW, STRIP_SKIP_RIGHT = 0.14, 0.02, 0.40
+STRIP_W = 1200
+STRIP_H = int(STRIP_W * (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63))
+
+
+def bottom_left_region(quad: np.ndarray, upside_down: bool) -> np.ndarray:
+    q = np.asarray(quad, dtype=np.float32)
+    if upside_down:
+        return expand(q, -STRIP_SKIP_RIGHT, STRIP_BELOW, 0.0, -(1 - STRIP_HEIGHT))
+    return expand(q, 0.0, -(1 - STRIP_HEIGHT), -STRIP_SKIP_RIGHT, STRIP_BELOW)
+
+
+def bottom_left_strip(img_bgr: np.ndarray, region: np.ndarray, upside_down: bool) -> np.ndarray:
+    dst = np.array([[0, 0], [STRIP_W - 1, 0], [STRIP_W - 1, STRIP_H - 1], [0, STRIP_H - 1]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(np.asarray(region, dtype=np.float32), dst)
+    strip = cv2.warpPerspective(img_bgr, m, (STRIP_W, STRIP_H), flags=cv2.INTER_CUBIC)
+    return cv2.rotate(strip, cv2.ROTATE_180) if upside_down else strip
+
+
 def warp(img_bgr: np.ndarray, quad: np.ndarray) -> np.ndarray:
     """Card at 488x680. Warped at 2x then area-downscaled, which averages like INTER_AREA
     would (warpPerspective has no area interpolation)."""

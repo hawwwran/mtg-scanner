@@ -32,6 +32,16 @@ class Quad(val pts: Array<Point>) {
  * why several candidates come back). Input is RGB.
  */
 object CardDetector {
+    // The bottom-left strip: the card's lowest 14 % (and 2 % below it), its left 60 %
+    // (detect_card.py keeps these in step). Width fixed, height to the strip's shape
+    // (a card is 63 x 88 mm), so the text keeps its proportions: ~3x what a card half the frame
+    // wide shows.
+    private const val STRIP_HEIGHT = 0.14
+    private const val STRIP_BELOW = 0.02
+    private const val STRIP_SKIP_RIGHT = 0.40
+    const val STRIP_W = 1200
+    val STRIP_H = (STRIP_W * (STRIP_HEIGHT + STRIP_BELOW) * 88 / ((1 - STRIP_SKIP_RIGHT) * 63)).toInt()
+
     private const val DETECT_SIDE = 1000
     private const val MIN_AREA_FRAC = 0.05
     private const val ASPECT_MIN = 0.62
@@ -123,16 +133,43 @@ object CardDetector {
 
     /** The card at [width] x [height]: warped at 2x, then area-downscaled (warpPerspective has no area mode). */
     fun warpTo(rgb: Mat, quad: Quad, width: Int, height: Int): Mat = matScope {
-        val w2 = width * 2.0
-        val h2 = height * 2.0
-        val src = MatOfPoint2f(*quad.pts).tracked()
-        val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w2 - 1, 0.0), Point(w2 - 1, h2 - 1), Point(0.0, h2 - 1)).tracked()
-        val big = Mat().tracked()
-        val m = Geometry.getPerspectiveTransform(src, dst).tracked()
-        Imgproc.warpPerspective(rgb, big, m, Size(w2, h2), Imgproc.INTER_LINEAR)
+        val big = straightened(rgb, quad, width * 2, height * 2, Imgproc.INTER_LINEAR).tracked()
         val card = Mat()
         Imgproc.resize(big, card, Size(width.toDouble(), height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         card
+    }
+
+    /** [quad] mapped onto a [width] x [height] rectangle, corners to corners. */
+    private fun straightened(rgb: Mat, quad: Quad, width: Int, height: Int, interpolation: Int): Mat = matScope {
+        val w = width.toDouble()
+        val h = height.toDouble()
+        val src = MatOfPoint2f(*quad.pts).tracked()
+        val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w - 1, 0.0), Point(w - 1, h - 1), Point(0.0, h - 1)).tracked()
+        val m = Geometry.getPerspectiveTransform(src, dst).tracked()
+        val out = Mat()
+        Imgproc.warpPerspective(rgb, out, m, Size(w, h), interpolation)
+        out
+    }
+
+    /**
+     * Where in the photo the card's bottom-left lies: 2015-on frames print number, rarity, set and
+     * language there (and the foil star). [quad] as detected; [upsideDown] when the card lies upside
+     * down in it, so that its bottom-left is the quad's top-right. A little below the card's edge
+     * is included: a detected outline can sit just inside it (a sleeve).
+     */
+    fun bottomLeftRegion(quad: Quad, upsideDown: Boolean): Quad =
+        if (upsideDown) {
+            expand(quad, -STRIP_SKIP_RIGHT, STRIP_BELOW, 0.0, -(1 - STRIP_HEIGHT))
+        } else {
+            expand(quad, 0.0, -(1 - STRIP_HEIGHT), -STRIP_SKIP_RIGHT, STRIP_BELOW)
+        }
+
+    /** [region] (from [bottomLeftRegion]) straightened, upright and enlarged to [STRIP_W] x [STRIP_H] for OCR. */
+    fun bottomLeftStrip(rgb: Mat, region: Quad, upsideDown: Boolean): Mat {
+        // Enlarging, so cubic: warpTo's area downscale is for shrinking.
+        val strip = straightened(rgb, region, STRIP_W, STRIP_H, Imgproc.INTER_CUBIC)
+        if (upsideDown) Core.rotate(strip, strip, Core.ROTATE_180)
+        return strip
     }
 
     /** Grow a quad outward in its own perspective-corrected frame (negative = shrink). */

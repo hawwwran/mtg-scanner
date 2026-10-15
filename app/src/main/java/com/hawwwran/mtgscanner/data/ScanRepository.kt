@@ -71,7 +71,7 @@ class ScanRepository(
             createdAt = System.currentTimeMillis(),
             source = source.name,
             photoPath = file.absolutePath,
-            ocrText = reading.ocrText,
+            ocrText = reading.ocrText + found.zoomNote,
         ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
         try {
             return try {
@@ -105,7 +105,7 @@ class ScanRepository(
         }
         val upgraded = scan.withMatch(found).copy(
             nameAgrees = found.nameAgrees ?: scan.nameAgrees,
-            ocrText = scan.ocrText + "\n--- upgraded from a later frame ---\n" + reading.ocrText,
+            ocrText = scan.ocrText + "\n--- upgraded from a later frame ---\n" + reading.ocrText + found.zoomNote,
             starLines = StarLine.merged(scan.starLines, starLines),
         )
         dao.update(upgraded)
@@ -332,3 +332,6 @@ fun cardCropFile(photoPath: String): File = File(photoPath.removeSuffix(".jpg") 
 
 /** Every file a scan keeps: its photo and the card crop. */
 fun scanFiles(photoPath: String): List<File> = listOf(File(photoPath), cardCropFile(photoPath))
+
+/** What the bottom line zoom read, to keep beside the frame's OCR text (to diagnose its reads). */
+private val Resolution.Found.zoomNote: String get() = zoomText?.let { "\n--- bottom line zoom ---\n$it" }.orEmpty()

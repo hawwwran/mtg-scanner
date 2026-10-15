@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.Mat
+import org.opencv.core.Point
+import kotlin.math.ceil
+import kotlin.math.floor
 import org.opencv.imgproc.Imgproc
 
 /**
@@ -27,12 +30,13 @@ class VisualMatcher(private val index: VisualIndex) {
     fun match(photo: Bitmap, name: String? = null, set: String? = null): VisualHit? = matScope {
         if (name != null && !index.has(name, set)) return@matScope null
         val inSet = set.takeIf { name != null }
-        val rgb = rgbOf(photo)?.tracked() ?: return@matScope null
+        // A failed conversion is no "no card": the caller may retry.
+        val rgb = rgbOf(photo)?.tracked() ?: throw IllegalStateException("Photo couldn't be converted (memory)")
         val refined = find(rgb, name, inSet) ?: return@matScope null
         // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
         // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
         val outline = List(8) { i -> refined.quad.pts[i / 2].let { if (i % 2 == 0) it.x else it.y } }
-        index.withTies(refined.hit, refined.hashes, inSet).copy(outline = outline)
+        index.withTies(refined.hit, refined.hashes, inSet).copy(outline = outline, upsideDown = refined.upsideDown)
     }
 
     /**
@@ -46,25 +50,7 @@ class VisualMatcher(private val index: VisualIndex) {
         val found = find(rgb, name, null)?.takeIf { isConfident(it.hit, name) } ?: return@matScope null
         val card = CardDetector.warpTo(rgb, found.quad, width, height).tracked()
         if (found.upsideDown) Core.rotate(card, card, Core.ROTATE_180)
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { Utils.matToBitmap(card, it) }
-    }
-
-    /** RGB pixels of [photo]; null when it can't be converted (memory pressure). */
-    private fun rgbOf(photo: Bitmap): Mat? = matScope {
-        // bitmapToMat takes only ARGB_8888 / RGB_565; 10-bit HEIF or 16-bit PNG decode to others.
-        val argb = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
-        if (argb == null) return@matScope null // copy fails under memory pressure
-        val rgba = Mat().tracked()
-        Utils.bitmapToMat(argb, rgba)
-        if (argb !== photo) argb.recycle()
-        val rgb = Mat()
-        try {
-            Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-        } catch (e: Exception) {
-            rgb.release() // handed out untracked: the caller tracks it only once it's returned
-            throw e
-        }
-        rgb
+        card.toArgbBitmap()
     }
 
     /** The best candidate quad: the fast detectors, GrabCut when they aren't convincing, then aligned. */
@@ -154,6 +140,34 @@ class VisualMatcher(private val index: VisualIndex) {
     private fun Quad.expanded(o: DoubleArray) = CardDetector.expand(this, o[0], o[1], o[2], o[3])
 
     companion object {
+        /**
+         * The card's bottom-left strip (collector number, set, language; the foil star) out of
+         * [photo], enlarged and straightened, for OCR: [outline] and [upsideDown] as a [VisualHit]
+         * gives them. Only the strip's surroundings are converted, not the whole photo. Null
+         * when the strip lies outside the photo or the bitmap can't be converted.
+         */
+        fun bottomLeftStrip(photo: Bitmap, outline: List<Double>, upsideDown: Boolean): Bitmap? = matScope {
+            val quad = Quad(Array(4) { Point(outline[2 * it], outline[2 * it + 1]) })
+            val region = CardDetector.bottomLeftRegion(quad, upsideDown)
+            // The region's bounding box, with room for the cubic warp's neighbours at its edges.
+            val left = (floor(region.pts.minOf { it.x }).toInt() - MARGIN).coerceAtLeast(0)
+            val top = (floor(region.pts.minOf { it.y }).toInt() - MARGIN).coerceAtLeast(0)
+            val right = (ceil(region.pts.maxOf { it.x }).toInt() + MARGIN).coerceAtMost(photo.width)
+            val bottom = (ceil(region.pts.maxOf { it.y }).toInt() + MARGIN).coerceAtMost(photo.height)
+            if (right - left < MIN_SIDE || bottom - top < MIN_SIDE) return@matScope null // off the photo
+            val around = Bitmap.createBitmap(photo, left, top, right - left, bottom - top)
+            val rgb = try {
+                rgbOf(around)?.tracked() ?: return@matScope null
+            } finally {
+                if (around !== photo) around.recycle()
+            }
+            val shifted = Quad(Array(4) { Point(region.pts[it].x - left, region.pts[it].y - top) })
+            CardDetector.bottomLeftStrip(rgb, shifted, upsideDown).tracked().toArgbBitmap()
+        }
+
+        private const val MARGIN = 3
+        private const val MIN_SIDE = 16
+
         /** A confident hit beats an unconfident one; otherwise the closer one wins. */
         fun better(a: VisualHit?, b: VisualHit?, name: String?): VisualHit? {
             if (a == null || b == null) return a ?: b
@@ -192,3 +206,23 @@ class VisualMatcher(private val index: VisualIndex) {
             hit.distance <= MAX_DISTANCE && (restrictedToName != null || (hit.nameMargin ?: 0) >= MIN_NAME_MARGIN)
     }
 }
+
+/** RGB pixels of [photo], untracked (the caller owns them); null when it can't be converted (memory pressure). */
+private fun rgbOf(photo: Bitmap): Mat? = matScope {
+    // bitmapToMat takes only ARGB_8888 / RGB_565; 10-bit HEIF or 16-bit PNG decode to others.
+    val argb = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
+    if (argb == null) return@matScope null // copy fails under memory pressure
+    val rgba = Mat().tracked()
+    Utils.bitmapToMat(argb, rgba)
+    if (argb !== photo) argb.recycle()
+    val rgb = Mat()
+    try {
+        Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
+    } catch (e: Exception) {
+        rgb.release() // handed out untracked: the caller tracks it only once it's returned
+        throw e
+    }
+    rgb
+}
+
+private fun Mat.toArgbBitmap(): Bitmap = Bitmap.createBitmap(cols(), rows(), Bitmap.Config.ARGB_8888).also { Utils.matToBitmap(this, it) }
