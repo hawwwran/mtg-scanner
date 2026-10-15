@@ -5,17 +5,33 @@ import android.graphics.Bitmap
 import androidx.core.graphics.scale
 import com.hawwwran.mtgscanner.data.db.ScanDao
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.FrameReading
+import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.recognition.Resolution
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
 enum class ScanSource { CAMERA, GALLERY }
 
+enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
+
 class ScanRepository(private val dao: ScanDao, private val photoDir: File) {
+
+    /** Read-modify-write updates of one scan (upgrade, changePrinting) mustn't interleave. */
+    private val updates = Mutex()
+
+    /** Printing picks run in the order made (a slow lookup can't land after a later pick). */
+    private val picks = Mutex()
+
+    /** The printing the user picked by hand for this scan, or null. */
+    suspend fun pickedByHand(id: Long): String? = dao.get(id)?.takeIf { it.methodEnum == Method.MANUAL }?.scryfallId
 
     fun observeAll(): Flow<List<ScanEntity>> = dao.observeAll()
 
@@ -39,17 +55,37 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File) {
 
     /**
      * Replaces an earlier, less precise match of the same physical card (e.g. title-only) with
-     * [found]. The original photo stays; it usually shows the whole card.
+     * [found]. The original photo stays; it usually shows the whole card. [UpgradeResult.GONE]
+     * if the scan was deleted meanwhile; a printing the user picked stays.
      */
-    /** False if the earlier scan is gone (deleted meanwhile). */
-    suspend fun upgrade(id: Long, found: Resolution.Found, reading: FrameReading): Boolean {
-        val scan = dao.get(id) ?: return false
+    suspend fun upgrade(id: Long, found: Resolution.Found, reading: FrameReading): UpgradeResult = updates.withLock {
+        val scan = dao.get(id) ?: return@withLock UpgradeResult.GONE
+        if (scan.methodEnum == Method.MANUAL) return@withLock UpgradeResult.KEPT_BY_HAND
         val upgraded = scan.withMatch(found).copy(
             nameAgrees = found.nameAgrees ?: scan.nameAgrees,
             ocrText = scan.ocrText + "\n--- upgraded from a later frame ---\n" + reading.ocrText,
         )
         dao.update(upgraded)
-        return true
+        UpgradeResult.UPGRADED
+    }
+
+    /**
+     * The user picked another printing of the scanned card; photo stays, and the OCR text notes
+     * what the recognizer had chosen (to measure it later). Finishes even if the screen that
+     * asked is closed meanwhile.
+     */
+    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard) = withContext(NonCancellable) {
+        picks.withLock { changePrinting(id, card()) }
+    }
+
+    private suspend fun changePrinting(id: Long, card: ScryfallCard) {
+        updates.withLock {
+            val scan = dao.get(id) ?: return@withLock
+            val note = "\n--- printing chosen by hand; was ${scan.setCode.uppercase()} #${scan.collectorNumber} via ${scan.method} ---"
+            // The language is the physical card's, read off it; the picked printing may not exist in it.
+            val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, scan.nameAgrees))
+            dao.update(updated.copy(lang = scan.lang, ocrText = scan.ocrText + note))
+        }
     }
 
     suspend fun delete(id: Long) {
@@ -76,6 +112,9 @@ class ScanRepository(private val dao: ScanDao, private val photoDir: File) {
         const val MAX_PHOTO_SIDE = 2000
     }
 }
+
+/** How the stored match was made, if the name still exists. */
+val ScanEntity.methodEnum: Method? get() = Method.entries.firstOrNull { it.name == method }
 
 private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
     val card = found.card

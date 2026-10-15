@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.MtgScannerApp
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.formatEur
 import java.io.File
@@ -98,7 +99,7 @@ private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
                 "${scan.setCode.uppercase()} #${scan.collectorNumber} · ${scan.lang.uppercase()} · ${scan.rarity}",
                 style = MaterialTheme.typography.bodySmall,
             )
-            val method = Method.entries.firstOrNull { it.name == scan.method }
+            val method = scan.methodEnum
             when {
                 method?.exactPrinting == true -> Unit
                 method?.byPicture == true ->

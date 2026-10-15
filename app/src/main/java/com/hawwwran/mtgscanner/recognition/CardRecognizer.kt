@@ -35,6 +35,12 @@ data class FrameReading(
     val details: PrintedDetails = PrintedDetails.from(lines),
 ) {
     val observation: Observation get() = Observation(collector?.key, name?.name)
+
+    /**
+     * An emblem card: its type line reads "Emblem" (or "Emblem — Chandra") and its title is its
+     * planeswalker's name. A planeswalker's own rules text says "...you get an emblem." in lower case.
+     */
+    val isEmblem: Boolean get() = lines.any { it.text.trim().let { t -> t == "Emblem" || t.startsWith("Emblem ") } }
     val ocrText: String get() = lines.joinToString("\n") { it.text }
 }
 
@@ -43,8 +49,9 @@ data class FrameReading(
  * Scryfall's default), 1 = a number read without its set (unique among the printings, but a
  * misread digit can land on another), 2 = set + number read. [byPicture]: the picture chose
  * the printing (reliable up to same-scan twins, e.g. a surge foil and its regular printing).
+ * [byHand]: the user picked the printing on the scan's detail screen.
  */
-enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false) {
+enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val byHand: Boolean = false) {
     /** Set + collector number from the bottom line: exact printing. */
     COLLECTOR_LINE(printingRank = 2),
 
@@ -68,10 +75,13 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false) {
 
     /** No usable text; the picture alone matched a card in the image database. */
     IMAGE(byPicture = true),
+
+    /** Picked by the user from the card's printings. */
+    MANUAL(byHand = true),
     ;
 
-    /** The printing was read off the card, not inferred. */
-    val exactPrinting: Boolean get() = printingRank > 0
+    /** The printing was read off the card or chosen by the user, not inferred. */
+    val exactPrinting: Boolean get() = printingRank > 0 || byHand
 }
 
 sealed interface Resolution {
@@ -134,7 +144,7 @@ class CardRecognizer(
 
         val number = collector?.collectorNumber
         if (collector != null && number != null) {
-            val card = scryfall.cardByCollector(collector.setCode, number, collector.lang)
+            val card = byCollector(collector, number, ocrName)
             if (card != null) {
                 val agrees = ocrName?.let { card.isNamed(it.name) }
                 // A misread digit can land on a real but different card. Trust an exact
@@ -150,6 +160,11 @@ class CardRecognizer(
             }
         }
         if (ocrName != null) {
+            // An emblem shares its set with its planeswalker, whose name is its title: the set+name
+            // lookups below would find the planeswalker.
+            if (reading.isEmblem) {
+                emblemOf(ocrName.name, collector?.setCode)?.let { return printingOf(it, details, photo) }
+            }
             if (collector != null) {
                 // Reaching here with a number means it found no card.
                 val method = if (number != null) Method.TITLE_OVER_NUMBER else Method.SET_AND_NAME
@@ -165,7 +180,7 @@ class CardRecognizer(
         }
         return Resolution.NotFound(
             when {
-                collector?.key != null -> "No card ${collector.setCode.uppercase()} #${collector.collectorNumber}"
+                collector?.key != null -> "No card ${collector.scryfallSet.uppercase()} #${collector.collectorNumber}"
                 ocrName != null -> "No card named ${ocrName.name}"
                 else -> "No card text recognised"
             },
@@ -202,6 +217,32 @@ class CardRecognizer(
         return Scope(withContext(Dispatchers.Default) { interpret(lines) }, card)
     }
 
+    /**
+     * The card a bottom line names. Tokens (T) and emblems (E) live in the set's token set, but
+     * Secret Lair keeps its own and a rarity letter can be misread: the other set is tried too,
+     * and the one agreeing with the title wins.
+     */
+    private suspend fun byCollector(collector: CollectorInfo, number: String, title: NameMatch?): ScryfallCard? {
+        var first: ScryfallCard? = null
+        for (set in listOf(collector.scryfallSet, collector.setCode).distinct()) {
+            val card = scryfall.cardByCollector(set, number, collector.lang) ?: continue
+            if (title == null || card.isNamed(title.name)) return card
+            if (first == null) first = card
+        }
+        return first
+    }
+
+    /**
+     * Scryfall names an emblem "<planeswalker> Emblem" (the name catalog doesn't list it); a
+     * double-faced planeswalker's emblem takes one face's name. Emblems live in the set's token
+     * set when the set line was read.
+     */
+    private suspend fun emblemOf(title: String, set: String?): ScryfallCard? =
+        title.split(" // ").firstNotNullOfOrNull { face ->
+            (set?.let { scryfall.cardByName("$face Emblem", "t$it") } ?: scryfall.cardByName("$face Emblem", null))
+                ?.takeIf { it.layout == "emblem" }
+        }
+
     private suspend fun mayShowAnotherCard(reading: FrameReading): Boolean {
         val matcher = catalog.catalog.value?.names ?: return false
         // Fuzzy too: the scanned card's own title is often the misread one ("Black Lorus").
@@ -210,7 +251,7 @@ class CardRecognizer(
         val title = reading.name ?: return false
         val number = collector?.collectorNumber ?: return false
         // Cached: resolveText asks for the same card.
-        return scryfall.cardByCollector(collector.setCode, number, collector.lang)?.isNamed(title.name) == false
+        return scryfall.cardByCollector(collector.scryfallSet, number, collector.lang)?.isNamed(title.name) == false
     }
 
     private fun VisualHit.covers(box: Box?): Boolean = box == null || covers(box.centerX.toDouble(), box.centerY.toDouble())

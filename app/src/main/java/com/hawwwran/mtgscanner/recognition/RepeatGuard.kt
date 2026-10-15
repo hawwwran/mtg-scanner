@@ -20,6 +20,9 @@ class RepeatGuard {
 
     private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int)
 
+    /** The scan last added for this card name in this presence epoch, if any. */
+    fun previous(name: String, epoch: Int): Long? = last?.takeIf { it.epoch == epoch && it.name == name }?.scanId
+
     /**
      * A more direct read of the printing ([Method.printingRank]) corrects the last add. Only a
      * second set + number read of another printing means a second card: a lone number can be a

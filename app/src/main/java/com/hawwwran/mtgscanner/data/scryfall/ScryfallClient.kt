@@ -34,13 +34,24 @@ data class ScryfallCard(
     val digital: Boolean = false,
     val promo: Boolean = false,
     @SerialName("oracle_id") val oracleId: String? = null,
+    /** "normal", "split", "emblem", "token", ... */
+    val layout: String? = null,
 ) {
-    val normalImageUrl: String?
-        get() = imageUris?.normal ?: cardFaces?.firstNotNullOfOrNull { it.imageUris?.normal }
+    val normalImageUrl: String? get() = image { it.normal }
 
-    /** True if [ocrName] (an English catalog name) names this card or one of its faces. */
+    val smallImageUrl: String? get() = image { it.small }
+
+    /** Double-faced cards keep their images per face; the front one stands for the card. */
+    private fun image(size: (ImageUris) -> String?): String? =
+        imageUris?.let(size) ?: cardFaces?.firstNotNullOfOrNull { face -> face.imageUris?.let(size) }
+
+    /**
+     * True if [ocrName] (an English catalog name) names this card or one of its faces; an
+     * emblem's title is its planeswalker's name (one face of a double-faced one).
+     */
     fun isNamed(ocrName: String): Boolean =
-        name == ocrName || name.split(" // ").contains(ocrName) || printedName == ocrName
+        name == ocrName || name.split(" // ").contains(ocrName) || printedName == ocrName ||
+            (layout == "emblem" && ocrName.split(" // ").any { name == "$it Emblem" })
 }
 
 @Serializable
@@ -96,6 +107,7 @@ class ScryfallClient(private val http: OkHttpClient) {
     private val cardCache = ConcurrentHashMap<String, ScryfallCard>()
     private val notFound: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val printingsCache = ConcurrentHashMap<String, Printings>()
+    private val newestCache = ConcurrentHashMap<String, List<ScryfallCard>>()
     private val throttle = Mutex()
     private var lastRequestAt = 0L
 
@@ -142,6 +154,17 @@ class ScryfallClient(private val http: OkHttpClient) {
         return printings
     }
 
+    /**
+     * The newest paper printings, for cards with more than [printings] lists (basic lands):
+     * those are the likeliest in hand. Up to [MAX_PAGES] pages, newest first.
+     */
+    suspend fun newestPrintings(oracleId: String): List<ScryfallCard> {
+        newestCache[oracleId]?.let { return it }
+        val (cards, end) = search("oracleid:$oracleId game:paper", "prints", MAX_PAGES, ScryfallCard.serializer(), newestFirst = true)
+        if (end != SearchEnd.BROKEN) newestCache[oracleId] = cards
+        return cards
+    }
+
     suspend fun cardNames(): List<String> =
         json.decodeFromString<CatalogResponse>(getRequired(url("catalog", "card-names"))).data
 
@@ -162,13 +185,19 @@ class ScryfallClient(private val http: OkHttpClient) {
     private enum class SearchEnd { COMPLETE, PAGE_LIMIT, BROKEN }
 
     /** Pages of a card search, oldest first, and how it ended; no results is an empty, complete list. */
-    private suspend fun <T> search(query: String, unique: String, maxPages: Int, item: KSerializer<T>): Pair<List<T>, SearchEnd> {
+    private suspend fun <T> search(
+        query: String,
+        unique: String,
+        maxPages: Int,
+        item: KSerializer<T>,
+        newestFirst: Boolean = false,
+    ): Pair<List<T>, SearchEnd> {
         val all = mutableListOf<T>()
         var next: HttpUrl? = url("cards", "search").newBuilder()
             .addQueryParameter("q", query)
             .addQueryParameter("unique", unique)
             .addQueryParameter("order", "released")
-            .addQueryParameter("dir", "asc")
+            .addQueryParameter("dir", if (newestFirst) "desc" else "asc")
             .build()
         var pages = 0
         while (next != null) {

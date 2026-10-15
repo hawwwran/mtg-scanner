@@ -12,6 +12,9 @@ import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.hawwwran.mtgscanner.MtgScannerApp
 import com.hawwwran.mtgscanner.data.ScanSource
+import com.hawwwran.mtgscanner.data.UpgradeResult
+import com.hawwwran.mtgscanner.data.methodEnum
+import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.decodeForScan
 import com.hawwwran.mtgscanner.recognition.DetailsPool
 import com.hawwwran.mtgscanner.recognition.FrameReading
@@ -20,7 +23,10 @@ import com.hawwwran.mtgscanner.recognition.Observation
 import com.hawwwran.mtgscanner.recognition.RepeatGuard
 import com.hawwwran.mtgscanner.recognition.Resolution
 import com.hawwwran.mtgscanner.recognition.ScanVoter
+import com.hawwwran.mtgscanner.ui.formatEur
+import com.hawwwran.mtgscanner.ui.formatUsd
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -164,14 +170,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         val (id, upgraded) = addLock.withLock {
                             val decision = repeatGuard.decide(card.id, card.name, result.method, epoch)
                             if (decision == RepeatGuard.Decision.Skip) return@launch
-                            val upgradedId = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
-                                ?.takeIf { scans.upgrade(it, result, reading) }
+                            // The user picked exactly this printing by hand meanwhile: a re-read of it is no second card.
+                            if (decision == RepeatGuard.Decision.Add &&
+                                repeatGuard.previous(card.name, epoch)?.let { scans.pickedByHand(it) } == card.id
+                            ) {
+                                return@launch
+                            }
+                            val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
+                            val upgrade = upgradeOf?.let { scans.upgrade(it, result, reading) }
+                            // The user's own pick of the printing stands; nothing changed to announce.
+                            if (upgrade == UpgradeResult.KEPT_BY_HAND) return@launch
+                            val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
                             val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
                             id to (upgradedId != null)
                         }
                         val verb = if (upgraded) "Updated" else "Added"
-                        _state.update { it.copy(lastAdded = LastAdded(id, "$verb: ${card.name}", summary(result))) }
+                        showLastAdded(id, "$verb: ${card.name}")
                         _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
                     }
                 }
@@ -183,12 +198,25 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun summary(found: Resolution.Found): String {
-        val card = found.card
-        val price = card.prices.eur?.let { "€$it" } ?: card.prices.usd?.let { "$$it" } ?: "no price"
-        val printing = "${card.set.uppercase()} #${card.collectorNumber}" + when {
-            found.method.exactPrinting -> ""
-            found.method.byPicture -> " (matched by picture)"
+    private var lastAddedWatch: Job? = null
+
+    /** Follows the scan, so a printing changed on its detail screen shows here too. */
+    private fun showLastAdded(id: Long, title: String) {
+        lastAddedWatch?.cancel()
+        lastAddedWatch = viewModelScope.launch {
+            scans.observe(id).collect { scan ->
+                _state.update { it.copy(lastAdded = scan?.let { s -> LastAdded(id, title, summary(s)) }) }
+            }
+        }
+    }
+
+    private fun summary(scan: ScanEntity): String {
+        val method = scan.methodEnum
+        val price = scan.priceEur?.let(::formatEur) ?: scan.priceUsd?.let(::formatUsd) ?: "no price"
+        val printing = "${scan.setCode.uppercase()} #${scan.collectorNumber}" + when {
+            method?.byHand == true -> " (chosen by hand)"
+            method?.exactPrinting == true -> ""
+            method?.byPicture == true -> " (matched by picture)"
             else -> " (printing unverified)"
         }
         return "$printing · $price"

@@ -100,7 +100,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   margin). The number is the majority over the frames pooled before the add; a number read
   only after the add doesn't re-vote (tried: the tiny, intermittent read made voting fragile).
   `Method.printingRank` orders how directly a printing was read, and `RepeatGuard` lets a more
-  direct read correct the last add.
+  direct read correct the last add. A printing the user picked on the detail screen
+  (`Method.MANUAL`, "Change printing") counts as exact and is never overwritten by a re-read.
 - Image matching runs where text falls short: picking the printing of a title-only read
   (`TITLE_AND_IMAGE`, before the artist/year heuristic), identifying a card with no readable
   text (`IMAGE`), and telling which card the text belongs to when another card is in view

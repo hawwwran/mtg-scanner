@@ -1,13 +1,14 @@
 package com.hawwwran.mtgscanner.recognition
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectorLineParserTest {
 
-    private val known = setOf("who", "mh3", "m21", "soi", "mb1", "40k")
+    private val known = setOf("who", "mh3", "m21", "soi", "mb1", "40k", "dsk")
     private val parser = CollectorLineParser { it in known }
 
     private fun line(text: String, top: Int, left: Int = 100, height: Int = 20) =
@@ -21,6 +22,21 @@ class CollectorLineParserTest {
         assertEquals('R', info.rarity)
         assertEquals("en", info.lang)
         assertEquals("who/311", info.key)
+    }
+
+    @Test
+    fun `tokens and emblems point at the set's token set`() {
+        val emblem = parser.parse(listOf(line("E 0017", 1000), line("DSK • EN", 1024)))!!
+        assertEquals("tdsk/17", emblem.key)
+        assertEquals("tdsk", emblem.scryfallSet)
+        // The Spanish article "El" before a set line is no emblem number 1.
+        assertNull(parser.parse(listOf(line("El oponente", 1000), line("DSK • SP", 1024)))?.collectorNumber)
+        assertEquals("tdsk", parser.parse(listOf(line("T 0004", 1000), line("DSK • EN", 1024)))!!.scryfallSet)
+        assertEquals("dsk", parser.parse(listOf(line("R 0075", 1000), line("DSK • EN", 1024)))!!.scryfallSet)
+        assertTrue(FrameReading(listOf(line("KAITO, BANE OF NIGHTMARES", 40), line("Emblem", 500)), null, null).isEmblem)
+        // A planeswalker's ultimate: "...You get an" / "emblem."
+        assertFalse(FrameReading(listOf(line("Kaito, Bane of Nightmares", 40), line("emblem.", 900)), null, null).isEmblem)
+        assertTrue(FrameReading(listOf(line("CHANDRA, TORCH OF DEFIANCE", 40), line("Emblem — Chandra", 500)), null, null).isEmblem)
     }
 
     @Test

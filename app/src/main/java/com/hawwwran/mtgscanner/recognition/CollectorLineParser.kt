@@ -19,7 +19,14 @@ data class CollectorInfo(
     /** Where the set line was read; lets callers judge how far another line is from it. */
     val box: Box? = null,
 ) {
-    val key: String? get() = collectorNumber?.let { "$setCode/$it" }
+    /**
+     * The Scryfall set of the printing: tokens (rarity T) and emblems (E) print their main set's
+     * code, and Scryfall files them in that set's token set ("DSK" emblem 17 is tdsk/17).
+     */
+    val scryfallSet: String get() = if (rarity == 'T' || rarity == 'E') "t$setCode" else setCode
+
+    /** The printing, as "set/number" in Scryfall's terms (an emblem's isn't its set's card #17). */
+    val key: String? get() = collectorNumber?.let { "$scryfallSet/$it" }
 }
 
 /**
@@ -75,6 +82,7 @@ class CollectorLineParser(private val isKnownSet: (String) -> Boolean) {
             found += NumberCandidate(index, line.box, m.range, number, m.groupValues[rarityGroup][0])
         }
         RARITY_FIRST.findAll(text).forEach { add(it, numberGroup = 2, rarityGroup = 1) }
+        EMBLEM_FIRST.findAll(text).forEach { add(it, numberGroup = 2, rarityGroup = 1) }
         NUMBER_SLASH_TOTAL.findAll(text).forEach { add(it, numberGroup = 1, rarityGroup = 3) }
         NUMBER_FIRST.findAll(text).forEach { add(it, numberGroup = 1, rarityGroup = 2) }
         return found
@@ -135,7 +143,10 @@ class CollectorLineParser(private val isKnownSet: (String) -> Boolean) {
             """(?<![A-Za-z0-9])([A-Z0-9]{3,5})\s{0,2}([^\sA-Za-z0-9]{1,2}|\s[oeO]\s)?\s{0,2}($LANG_ALT)(?![A-Za-z])""",
         )
         private const val NUM = "[0-9OIlSB]{1,4}"
+        // Rarity letters: common, uncommon, rare, mythic, special, land, token, promo.
         private val RARITY_FIRST = Regex("""(?<![A-Za-z0-9])([CURMSLTP])\s{0,2}($NUM)(?![A-Za-z0-9/])""")
+        // Emblems ("E 0017"): digits only, three or four, so a word like the Spanish "El" isn't one.
+        private val EMBLEM_FIRST = Regex("""(?<![A-Za-z0-9])(E)\s{0,2}([0-9]{3,4})(?![A-Za-z0-9/])""")
         private val NUMBER_SLASH_TOTAL = Regex("""(?<![A-Za-z0-9])($NUM)\s?/\s?($NUM)\s{0,2}([CURMSLTP])(?![A-Za-z0-9])""")
         private val NUMBER_FIRST = Regex("""(?<![A-Za-z0-9/])([0-9]{1,4})\s{1,2}([CURMSLTP])(?![A-Za-z0-9])""")
 

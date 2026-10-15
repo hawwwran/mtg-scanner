@@ -32,6 +32,12 @@ class RepeatGuardTest {
     }
 
     @Test
+    fun `a planeswalker and its emblem are two cards`() {
+        guard.recorded(7, "dsk-220", "Kaito, Bane of Nightmares", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("tdsk-17", "Kaito, Bane of Nightmares Emblem", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
     fun `two different numbers by the copyright are one card read twice`() {
         guard.recorded(7, "mh2-413", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0)
         assertEquals(RepeatGuard.Decision.Skip, guard.decide("mh2-415", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0))

@@ -30,20 +30,30 @@ Last updated: 2026-10-15
   text. Device: VisualMatchTest 17/21 right and 0 wrong (misses: 3 partial cards, 1
   sleeve-skewed crop that its title read covers), PhotoRecognitionTest all pass, including the
   live squirrel frames (one recognised by picture alone with no title read).
+- Two cards in frame (`9aeee0f`): when the frame reads two card names, or title and bottom line
+  disagree, only the text inside the card the picture shows (the one under the middle of the
+  frame) is resolved. Lotus photo with "Well Done" behind it gives Black Lotus, flagged.
+  Live-tested: Lotus in a magnetic case, split (Room) card `dsk/342`, foil Saga `dsk/75`.
 
 ## In progress
 
-- **Two cards in frame** (uncommitted, device tests pass): when the frame reads two card names
-  or title and bottom line disagree, `resolve` keeps only the text inside the card the picture
-  shows. The Black Lotus photo with "Well Done" behind it now gives Black Lotus, flagged for a
-  look. Live: Lotus (Beta; app picks Alpha/Beta by convention, same scan), split card (Room,
-  `dsk/342`) and a foil Saga (`dsk/75`) all right by text, and by picture alone too.
-- **Printing switcher** (user request, next): on the scan detail screen, pick another printing
-  of the same card from a list. Needed for same-scan printings (Alpha vs Beta Lotus). The user
-  said Alpha/Beta detection itself isn't needed.
+- **Printing switcher** (user request; uncommitted, tried on the phone): "Change printing" on
+  the scan detail screen lists the card's paper printings (thumbnail, set, number, year,
+  rarity); picking one updates set, image and prices, marked "Printing chosen by hand"
+  (`Method.MANUAL`). For same-scan printings like Alpha vs Beta (the user's Lotus is Beta:
+  €22k vs €34k for Alpha). The user said Alpha/Beta detection itself isn't needed.
+- **Emblems and tokens** (uncommitted, device test passes): "E"/"T" rarity on the bottom line
+  means Scryfall's token set (`E 0017 DSK` is `tdsk/17`); an "Emblem" type line makes the title
+  "<planeswalker> Emblem". Live: the Kaito, Bane of Nightmares emblem.
+- All scans on the phone deleted on the user's request (2026-10-15): during development
+  scans are disposable.
 
 ## Next
 
+- **Bottom line read rate**: with the card about half the frame width (live sessions on
+  2026-10-15) the collector line was rarely read; title, small print and picture covered, but
+  only the bottom line pins the printing alone (and the foil star). Idea: once the picture
+  has the card's outline, OCR an enlarged crop of its bottom-left corner.
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand).
 - Then test with the user's other cards one at a time: top-loader, old-frame unsleeved.
