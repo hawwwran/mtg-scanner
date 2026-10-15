@@ -65,8 +65,9 @@ Last updated: 2026-10-15
 - **Bottom line read rate**: with the card about half the frame width (live sessions on
   2026-10-15) the collector line was rarely read; title, small print and picture covered, but
   only the bottom line pins the printing alone (and the foil star; the rainbow-foil Dawn of
-  Hope came out non-foil for this). Plan: `docs/plans/bottom-line-zoom.md` (OCR an enlarged,
-  straightened crop of the card's bottom-left once the picture has its outline).
+  Hope came out non-foil for this). Implemented on branch `bottom-line-zoom`, not device-tested
+  (`docs/plans/bottom-line-zoom.md`: OCR an enlarged, straightened crop of the card's
+  bottom-left once the picture has its outline; offline the strips show the lines clearly).
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric
