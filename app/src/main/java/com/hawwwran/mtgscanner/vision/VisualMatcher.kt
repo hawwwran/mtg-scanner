@@ -21,10 +21,12 @@ class VisualMatcher(private val index: VisualIndex) {
 
     /**
      * Best hit for the card in [photo], restricted to one card's printings when [name] is
-     * known from the title. Null when nothing card-shaped was found.
+     * known from the title, and to those in [set] when the set line was read too. Null when
+     * nothing card-shaped was found.
      */
-    fun match(photo: Bitmap, name: String? = null): VisualHit? = matScope {
-        if (name != null && !index.hasName(name)) return@matScope null
+    fun match(photo: Bitmap, name: String? = null, set: String? = null): VisualHit? = matScope {
+        if (name != null && !index.has(name, set)) return@matScope null
+        val inSet = set.takeIf { name != null }
         // bitmapToMat takes only ARGB_8888 / RGB_565; 10-bit HEIF or 16-bit PNG decode to others.
         val argb = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
         if (argb == null) return@matScope null // copy fails under memory pressure
@@ -35,18 +37,18 @@ class VisualMatcher(private val index: VisualIndex) {
         Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
         rgba.release()
 
-        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name)
+        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name, inSet)
         val chosen = if (fast != null && isConfident(fast.hit, name)) {
             fast
         } else {
-            val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name)
+            val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name, inSet)
             listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.hit, b.hit, name) === a.hit) a else b }
         } ?: return@matScope null
-        val refined = align(rgb, chosen, name)
+        val refined = align(rgb, chosen, name, inSet)
         // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
         // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
         val outline = List(8) { i -> refined.quad.pts[i / 2].let { if (i % 2 == 0) it.x else it.y } }
-        index.withTies(refined.hit, refined.hashes).copy(outline = outline)
+        index.withTies(refined.hit, refined.hashes, inSet).copy(outline = outline)
     }
 
     private fun hashAt(rgb: Mat, quad: Quad, upsideDown: Boolean): CardHashes {
@@ -60,7 +62,7 @@ class VisualMatcher(private val index: VisualIndex) {
     }
 
     /** The best hit over all candidate quads (one warp each, hashed both ways up), with what produced it. */
-    private fun bestOf(rgb: Mat, quads: List<Quad>, name: String?): Candidate? {
+    private fun bestOf(rgb: Mat, quads: List<Quad>, name: String?, set: String?): Candidate? {
         var best: Candidate? = null
         for (quad in quads) {
             val card = CardDetector.warp(rgb, quad)
@@ -68,7 +70,7 @@ class VisualMatcher(private val index: VisualIndex) {
                 for (upsideDown in listOf(false, true)) {
                     if (upsideDown) Core.rotate(card, card, Core.ROTATE_180)
                     val hashes = CardHasher.hash(card)
-                    val hit = index.search(hashes, name) ?: continue
+                    val hit = index.search(hashes, name, set) ?: continue
                     if (best == null || better(best.hit, hit, name) === hit) best = Candidate(hit, hashes, quad, upsideDown)
                 }
             } finally {
@@ -80,16 +82,16 @@ class VisualMatcher(private val index: VisualIndex) {
 
     /**
      * Coordinate descent on the four sides' offsets (each tried ± a step, the step halved when
-     * nothing improves), scored against the printings of [name], or of the card the picture
+     * nothing improves), scored against the printings of [name] (in [set]), or of the card the picture
      * names by a clear margin; its distance may still be over the limit, since a better crop is
      * what brings it under. Few references, so each try costs one warp and hash.
      */
-    private fun align(rgb: Mat, start: Candidate, name: String?): Candidate {
+    private fun align(rgb: Mat, start: Candidate, name: String?, set: String?): Candidate {
         if (isConfident(start.hit, name) && start.hit.distance <= ALIGN_SKIP_DISTANCE) return start
         val target = name ?: start.hit.name.takeIf { (start.hit.nameMargin ?: 0) >= ALIGN_MIN_NAME_MARGIN } ?: return start
         var offsets = DoubleArray(4)
         var bestHashes: CardHashes? = null
-        var best = index.search(start.hashes, target)?.distance ?: return start
+        var best = index.search(start.hashes, target, set)?.distance ?: return start
         var step = ALIGN_STEP
         var evals = 0
         while (step >= ALIGN_MIN_STEP && evals < ALIGN_MAX_EVALS) {
@@ -100,7 +102,7 @@ class VisualMatcher(private val index: VisualIndex) {
                     val trial = offsets.copyOf().also { it[side] += sign * step }
                     val hashes = hashAt(rgb, start.quad.expanded(trial), start.upsideDown)
                     evals++
-                    val d = index.search(hashes, target)?.distance ?: continue
+                    val d = index.search(hashes, target, set)?.distance ?: continue
                     if (d < best) {
                         best = d
                         offsets = trial
@@ -113,7 +115,7 @@ class VisualMatcher(private val index: VisualIndex) {
             if (!improved) step /= 2
         }
         val hashes = bestHashes ?: return start
-        val hit = index.search(hashes, name) ?: return start
+        val hit = index.search(hashes, name, set) ?: return start
         // Unrestricted, the nudged crop must still show the card the nudging aimed at, and be at
         // least as convincing as the start: a lower distance with a thinner name margin isn't.
         if (name == null && hit.name != target) return start

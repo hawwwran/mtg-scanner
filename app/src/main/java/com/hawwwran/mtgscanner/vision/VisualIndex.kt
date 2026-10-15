@@ -3,6 +3,7 @@ package com.hawwwran.mtgscanner.vision
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.hypot
 
 /** One database hit. Distances are Hamming bits over both hashes (0..512). */
@@ -72,17 +73,27 @@ class VisualIndex internal constructor(
         names.indices.groupBy { names[it] }.mapValues { (_, v) -> v.toIntArray() }
     }
 
-    fun hasName(name: String): Boolean = name in byName
+    /** Built once each: aligning a crop searches the same subset dozens of times. */
+    private val inSet = ConcurrentHashMap<String, IntArray>()
 
-    /** Printings (not faces) in the index for one card name: 0 = unknown, 1 = no choice. */
-    fun printingCount(name: String): Int = byName[name]?.map { ids[it] }?.distinct()?.size ?: 0
+    /** Entries of one card name, in one set if [set] is given; null when there are none. */
+    private fun entries(name: String, set: String?): IntArray? {
+        val all = byName[name] ?: return null
+        if (set == null) return all
+        return inSet.getOrPut("$set/$name") { all.filter { sets[it] == set }.toIntArray() }.takeIf { it.isNotEmpty() }
+    }
+
+    fun has(name: String, set: String? = null): Boolean = entries(name, set) != null
+
+    /** Printings (not faces) in the index for one card name (in [set]): 0 = unknown, 1 = no choice. */
+    fun printingCount(name: String, set: String? = null): Int = entries(name, set)?.map { ids[it] }?.distinct()?.size ?: 0
 
     internal fun nameAt(i: Int): String = names[i]
 
-    /** Best entry for [query] among all entries, or among one card name's printings. */
-    fun search(query: CardHashes, name: String? = null): VisualHit? {
+    /** Best entry for [query] among all entries, or among one card name's printings (in [set]). */
+    fun search(query: CardHashes, name: String? = null, set: String? = null): VisualHit? {
         if (name != null) {
-            val subset = byName[name] ?: return null
+            val subset = entries(name, set) ?: return null
             val best = subset.minByOrNull { distance(it, query) } ?: return null
             return hit(best, distance(best, query), null)
         }
@@ -108,9 +119,13 @@ class VisualIndex internal constructor(
     private fun hit(i: Int, distance: Int, margin: Int?) =
         VisualHit(ids[i], names[i], sets[i], numbers[i], distance, margin)
 
-    /** [hit] with its near-tied printings of the same card listed. */
-    fun withTies(hit: VisualHit, query: CardHashes): VisualHit {
-        val subset = byName[hit.name] ?: return hit
+    /** [hit]'s tied printings that are in [set]. */
+    fun tiesIn(hit: VisualHit, set: String): List<String> =
+        entries(hit.name, set)?.map { ids[it] }?.filter { it in hit.ties }?.distinct().orEmpty()
+
+    /** [hit] with its near-tied printings of the same card (in [set]) listed. */
+    fun withTies(hit: VisualHit, query: CardHashes, set: String? = null): VisualHit {
+        val subset = entries(hit.name, set) ?: return hit
         val ties = subset.filter { distance(it, query) <= hit.distance + TIE_SLACK }.map { ids[it] }.distinct()
         return hit.copy(ties = ties.ifEmpty { listOf(hit.scryfallId) })
     }

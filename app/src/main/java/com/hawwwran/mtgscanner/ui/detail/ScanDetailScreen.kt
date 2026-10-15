@@ -30,6 +30,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,6 +56,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.MtgScannerApp
+import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
@@ -112,7 +116,19 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
                 LabeledImage("Your scan", File(s.photoPath), Modifier.weight(1f)) { zoomed = File(s.photoPath) }
                 LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { zoomed = s.imageUrl }
             }
-            Details(s)
+            val owned = s.finish
+            val options = s.finishOptions
+            Details(s, owned, options)
+            if (options.size > 1) {
+                FinishPicker(options, owned, enabled = !saving) { finish ->
+                    val appContext = context.applicationContext
+                    repo.pickFinish(id, finish) { e ->
+                        container.appScope.launch(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Couldn't save: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
             OutlinedButton(onClick = { pickPrinting = true }, enabled = !saving) { Text(if (saving) "Saving printing..." else "Change printing") }
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
@@ -189,7 +205,7 @@ private fun LabeledImage(label: String, model: Any?, modifier: Modifier, onClick
 }
 
 @Composable
-private fun Details(s: ScanEntity) {
+private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
     val method = when (s.method) {
         Method.COLLECTOR_LINE.name -> "Bottom line (exact printing)"
         Method.SET_AND_NAME.name -> "Title + set code (number not read)"
@@ -201,6 +217,12 @@ private fun Details(s: ScanEntity) {
         Method.MANUAL.name -> "Printing chosen by hand"
         else -> "Title only (printing may differ)"
     }
+    val finish = owned.label.replaceFirstChar { it.uppercase() } + when {
+        options.size == 1 -> " (the only finish printed)"
+        s.finishByHand == owned.name -> " (chosen by hand)"
+        owned != Finish.NONFOIL && s.starRead -> " (★ on the bottom line)"
+        else -> ""
+    }
     val titleCheck = when (s.nameAgrees) {
         true -> "matches"
         false -> "DIFFERS: check the match"
@@ -209,8 +231,9 @@ private fun Details(s: ScanEntity) {
     val rows = listOf(
         "Set" to "${s.setName} (${s.setCode.uppercase()}) #${s.collectorNumber}",
         "Language / rarity" to "${s.lang.uppercase()} · ${s.rarity}",
-        "Cardmarket" to listOfNotNull(s.priceEur?.let(::formatEur), s.priceEurFoil?.let { "foil ${formatEur(it)}" }).joinToString(" · ").ifEmpty { "–" },
-        "TCGplayer" to listOfNotNull(s.priceUsd?.let(::formatUsd), s.priceUsdFoil?.let { "foil ${formatUsd(it)}" }).joinToString(" · ").ifEmpty { "–" },
+        "Finish" to finish,
+        "Cardmarket" to prices(owned, s.pricesEur, ::formatEur),
+        "TCGplayer" to prices(owned, s.pricesUsd, ::formatUsd),
         "Recognised via" to method,
         "Title check" to titleCheck,
         "Scanned" to "${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(s.createdAt))} · ${s.source.lowercase()}",
@@ -333,4 +356,27 @@ private fun PrintingRow(card: ScryfallCard, current: Boolean, onClick: () -> Uni
             )
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FinishPicker(options: List<Finish>, owned: Finish, enabled: Boolean, onPick: (Finish) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, finish ->
+            // Also when already shown: it then stands against a later star read or printing change.
+            SegmentedButton(
+                selected = owned == finish,
+                onClick = { onPick(finish) },
+                enabled = enabled,
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+            ) { Text(finish.label.replaceFirstChar { it.uppercase() }) }
+        }
+    }
+}
+
+/** The owned finish's price first; the other finishes' for comparison. */
+private fun prices(owned: Finish, byFinish: Map<Finish, Double?>, format: (Double) -> String): String {
+    val mine = (byFinish[owned]?.let(format) ?: "–") + (owned.tag?.let { " ($it)" } ?: "")
+    val others = byFinish.filterKeys { it != owned }.mapNotNull { (f, price) -> price?.let { "${f.label} ${format(it)}" } }
+    return (listOf(mine) + others).joinToString(" · ")
 }

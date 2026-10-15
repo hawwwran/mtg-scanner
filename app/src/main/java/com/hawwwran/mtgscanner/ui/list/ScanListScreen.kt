@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.MtgScannerApp
+import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.recognition.Method
@@ -47,12 +48,16 @@ fun ScanListScreen(onBack: () -> Unit, onOpenScan: (Long) -> Unit) {
     val context = LocalContext.current
     val scansFlow = remember { (context.applicationContext as MtgScannerApp).container.scans.observeAll() }
     val scans by scansFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val total = scans.sumOf { it.priceEur ?: 0.0 }
+    val owned = remember(scans) { scans.map { it.finish } }
+    val prices = scans.mapIndexed { i, scan -> scan.pricesEur[owned[i]] }
+    val total = prices.sumOf { it ?: 0.0 }
+    // Etched copies, and finishes Cardmarket lists no price for, aren't in the total.
+    val unpriced = prices.count { it == null }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Scanned: ${scans.size} · ${formatEur(total)}") },
+                title = { Text("Scanned: ${scans.size} · ${formatEur(total)}" + if (unpriced > 0) " ($unpriced without €)" else "") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
@@ -65,8 +70,8 @@ fun ScanListScreen(onBack: () -> Unit, onOpenScan: (Long) -> Unit) {
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                items(scans, key = { it.id }) { scan ->
-                    ScanRow(scan, onClick = { onOpenScan(scan.id) })
+                itemsIndexed(scans, key = { _, scan -> scan.id }) { i, scan ->
+                    ScanRow(scan, owned[i], onClick = { onOpenScan(scan.id) })
                     HorizontalDivider()
                 }
             }
@@ -75,7 +80,7 @@ fun ScanListScreen(onBack: () -> Unit, onOpenScan: (Long) -> Unit) {
 }
 
 @Composable
-private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
+private fun ScanRow(scan: ScanEntity, finish: Finish, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -96,7 +101,8 @@ private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(scan.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "${scan.setCode.uppercase()} #${scan.collectorNumber} · ${scan.lang.uppercase()} · ${scan.rarity}",
+                listOfNotNull("${scan.setCode.uppercase()} #${scan.collectorNumber}", scan.lang.uppercase(), scan.rarity, finish.tag)
+                    .joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
             )
             val method = scan.methodEnum
@@ -107,6 +113,6 @@ private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
                 else -> Text("Printing unverified", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        Text(scan.priceEur?.let(::formatEur) ?: "–", style = MaterialTheme.typography.titleSmall)
+        Text(scan.pricesEur[finish]?.let(::formatEur) ?: "–", style = MaterialTheme.typography.titleSmall)
     }
 }

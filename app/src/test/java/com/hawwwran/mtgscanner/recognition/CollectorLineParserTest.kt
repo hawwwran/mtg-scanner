@@ -40,6 +40,24 @@ class CollectorLineParserTest {
     }
 
     @Test
+    fun `only a real star between set and language marks a foil`() {
+        fun mark(setLine: String) = parser.parse(listOf(line("R 0075", 1000), line(setLine, 1024)))!!.starSeparator
+        assertTrue(mark("DSK ★ EN"))
+        assertFalse(mark("DSK • EN"))
+        // OCR also renders the plain bullet as "*".
+        assertFalse(mark("DSK * EN"))
+    }
+
+    @Test
+    fun `a star line counts only with its number`() {
+        assertEquals(StarLine("dsk", "75"), parser.parse(listOf(line("R 0075", 1000), line("DSK ★ EN", 1024)))!!.starLine)
+        assertEquals(StarLine("tdsk", "5"), parser.parse(listOf(line("T 0005", 1000), line("DSK ★ EN", 1024)))!!.starLine)
+        // The set alone can't tell this card's line from another of the set in view.
+        assertNull(parser.parse(listOf(line("DSK ★ EN", 1024)))!!.starLine)
+        assertNull(parser.parse(listOf(line("R 0075", 1000), line("DSK • EN", 1024)))!!.starLine)
+    }
+
+    @Test
     fun `number-slash-total layout`() {
         val info = parser.parse(listOf(line("0123/0280 M", 1000), line("MH3 • EN", 1024)))!!
         assertEquals("mh3/123", info.key)

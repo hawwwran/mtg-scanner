@@ -36,6 +36,8 @@ data class ScryfallCard(
     @SerialName("oracle_id") val oracleId: String? = null,
     /** "normal", "split", "emblem", "token", ... */
     val layout: String? = null,
+    /** "nonfoil", "foil", "etched". */
+    val finishes: List<String> = emptyList(),
 ) {
     val normalImageUrl: String? get() = image { it.normal }
 
@@ -66,6 +68,7 @@ data class Prices(
     @SerialName("eur_foil") val eurFoil: String? = null,
     val usd: String? = null,
     @SerialName("usd_foil") val usdFoil: String? = null,
+    @SerialName("usd_etched") val usdEtched: String? = null,
 )
 
 @Serializable

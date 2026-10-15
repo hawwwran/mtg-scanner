@@ -38,8 +38,10 @@ class AppContainer(app: Application) {
     val visual = VisualDatabase(File(app.filesDir, "carddb"), app.assets)
     val recognizer = CardRecognizer(catalog, scryfall, visual)
 
-    private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db").build()
-    val scans = ScanRepository(db.scans(), File(app.filesDir, "scans"))
+    private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
+        .addMigrations(ScanDatabase.MIGRATION_1_2)
+        .build()
+    val scans = ScanRepository(db.scans(), File(app.filesDir, "scans"), appScope)
 
     init {
         check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }

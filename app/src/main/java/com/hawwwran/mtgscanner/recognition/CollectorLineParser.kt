@@ -14,7 +14,7 @@ data class CollectorInfo(
     val rarity: Char?,
     /** Scryfall language code (`en`, `ja`, `zhs`, ...). */
     val lang: String?,
-    /** The set/language separator read as a star, which marks foils on many printings. */
+    /** The set/language separator read as a star (★): 2015-on frames print it on foils. */
     val starSeparator: Boolean,
     /** Where the set line was read; lets callers judge how far another line is from it. */
     val box: Box? = null,
@@ -27,6 +27,8 @@ data class CollectorInfo(
 
     /** The printing, as "set/number" in Scryfall's terms (an emblem's isn't its set's card #17). */
     val key: String? get() = collectorNumber?.let { "$scryfallSet/$it" }
+
+    val starLine: StarLine? get() = collectorNumber?.takeIf { starSeparator }?.let { StarLine(scryfallSet, it) }
 }
 
 /**
@@ -66,7 +68,8 @@ class CollectorLineParser(private val isKnownSet: (String) -> Boolean) {
         SET_LINE.findAll(line.text).mapNotNull { m ->
             val code = resolveSetCode(m.groupValues[1]) ?: return@mapNotNull null
             val lang = LANGUAGES.getValue(m.groupValues[3])
-            val star = m.groupValues[2].any { it == '★' || it == '*' }
+            // Only a real star: OCR also renders the plain bullet as "*".
+            val star = m.groupValues[2].any { it == '★' }
             SetCandidate(index, line.box, m.range, code, lang, star)
         }.toList()
 

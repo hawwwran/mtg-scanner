@@ -23,6 +23,8 @@ import com.hawwwran.mtgscanner.recognition.Observation
 import com.hawwwran.mtgscanner.recognition.RepeatGuard
 import com.hawwwran.mtgscanner.recognition.Resolution
 import com.hawwwran.mtgscanner.recognition.ScanVoter
+import com.hawwwran.mtgscanner.recognition.StarLine
+import com.hawwwran.mtgscanner.recognition.StarTracker
 import com.hawwwran.mtgscanner.ui.formatEur
 import com.hawwwran.mtgscanner.ui.formatUsd
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val voter = ScanVoter()
     private val repeatGuard = RepeatGuard()
     private val detailsPool = DetailsPool()
+    private val stars = StarTracker()
     private val addLock = Mutex()
     val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -148,14 +151,33 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun onFrame(reading: FrameReading, elapsedMs: Long) {
-        detailsPool.add(reading, voter.presenceEpoch)
+        val epoch = voter.presenceEpoch
+        detailsPool.add(reading, epoch)
+        reading.collector?.starLine?.let { noteStar(it, epoch) }
         _state.update { it.copy(liveReading = describe(reading), frameMs = elapsedMs) }
+    }
+
+    private fun noteStar(line: StarLine, epoch: Int) {
+        stars.read(line, epoch).forEach { addStarLines(it, setOf(line)) }
+    }
+
+    /** On the app's scope: the line is handed over once, and leaving the scanner mustn't drop it. */
+    private fun addStarLines(id: Long, lines: Set<StarLine>) {
+        container.appScope.launch {
+            try {
+                scans.addStarLines(id, lines)
+            } catch (e: SQLiteException) {
+                Log.w(TAG, "Couldn't note the foil star of scan $id", e)
+            }
+        }
     }
 
     private fun onAccepted(reading: FrameReading, obs: Observation, frame: Bitmap) {
         val epoch = voter.presenceEpoch
         // Read now, on the analyzer thread: once this card has left, the pool is the next one's.
         val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
+        // Now: a slow lookup can outlast the two presences the tracker keeps.
+        val starLines = stars.linesOf(epoch)
         viewModelScope.launch {
             // A failed card stays accepted in the voter, so it isn't retried every frame while
             // in view; taking it out of view and back retries.
@@ -165,9 +187,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     is Resolution.Found -> {
                         val card = result.card
                         voter.resolved(obs, card.name)
+                        // Read inside the card's outline when another card was in view: a scan of
+                        // this presence (a Skip below) gets it like any frame's.
+                        result.starLine?.let { noteStar(it, epoch) }
+                        val lines = starLines + stars.linesOf(epoch) + setOfNotNull(result.starLine)
                         // Locked so two resolutions finishing together can't both decide "Add"
                         // before either is recorded.
-                        val (id, upgraded) = addLock.withLock {
+                        val (id, upgraded, missedStars) = addLock.withLock {
                             val decision = repeatGuard.decide(card.id, card.name, result.method, epoch)
                             if (decision == RepeatGuard.Decision.Skip) return@launch
                             // The user picked exactly this printing by hand meanwhile: a re-read of it is no second card.
@@ -177,14 +203,16 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                                 return@launch
                             }
                             val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
-                            val upgrade = upgradeOf?.let { scans.upgrade(it, result, reading) }
+                            val upgrade = upgradeOf?.let { scans.upgrade(it, result, reading, lines) }
                             // The user's own pick of the printing stands; nothing changed to announce.
                             if (upgrade == UpgradeResult.KEPT_BY_HAND) return@launch
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
-                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA)
+                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
-                            id to (upgradedId != null)
+                            val missed = stars.follow(id, lines, epoch)
+                            Triple(id, upgradedId != null, missed)
                         }
+                        if (missedStars.isNotEmpty()) addStarLines(id, missedStars)
                         val verb = if (upgraded) "Updated" else "Added"
                         showLastAdded(id, "$verb: ${card.name}")
                         _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
@@ -212,14 +240,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun summary(scan: ScanEntity): String {
         val method = scan.methodEnum
-        val price = scan.priceEur?.let(::formatEur) ?: scan.priceUsd?.let(::formatUsd) ?: "no price"
+        val price = scan.priceEurOwned?.let(::formatEur) ?: scan.priceUsdOwned?.let(::formatUsd) ?: "no price"
         val printing = "${scan.setCode.uppercase()} #${scan.collectorNumber}" + when {
             method?.byHand == true -> " (chosen by hand)"
             method?.exactPrinting == true -> ""
             method?.byPicture == true -> " (matched by picture)"
             else -> " (printing unverified)"
         }
-        return "$printing · $price"
+        return listOfNotNull(printing, scan.finish.tag, price).joinToString(" · ")
     }
 
     private fun describe(reading: FrameReading): String = listOfNotNull(

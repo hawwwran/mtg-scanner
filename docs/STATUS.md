@@ -34,19 +34,24 @@ Last updated: 2026-10-15
   disagree, only the text inside the card the picture shows (the one under the middle of the
   frame) is resolved. Lotus photo with "Well Done" behind it gives Black Lotus, flagged.
   Live-tested: Lotus in a magnetic case, split (Room) card `dsk/342`, foil Saga `dsk/75`.
+- Printing switcher + emblems/tokens (`6748382`): "Change printing" on the detail screen (same-scan
+  printings like Alpha/Beta); "E"/"T" bottom lines resolve in Scryfall's token set, an
+  "Emblem" type line looks up "<planeswalker> Emblem".
+- Foil (user: "do 1 + 3", `1556589`): a scan is foil when its bottom line shows the star between
+  set and language ("DSK ★ EN", 2015-on frames) in any frame of the card, read together with
+  its number (a set alone could be a neighbouring card's), or the printing exists only in foil
+  (etched-only printings are etched); the detail screen has a finish picker (non-foil / foil /
+  etched, as the printing allows) that overrides the star. The scan keeps that evidence, so a
+  corrected printing re-decides. Prices everywhere (list, total, detail, scanner banner) follow
+  the owned finish. Scan DB version 2 (the phone's development DB was wiped for it). Visual
+  foil detection deliberately left out (lighting makes it unreliable).
+- Title + set without the number (`1556589`): the picture chooses among the set's printings of the
+  title (showcase, borderless; Elrond `ltr/307` was Scryfall's default `ltr/49`); also when the
+  number read named another card and the title won.
 
 ## In progress
 
-- **Printing switcher** (user request; uncommitted, tried on the phone): "Change printing" on
-  the scan detail screen lists the card's paper printings (thumbnail, set, number, year,
-  rarity); picking one updates set, image and prices, marked "Printing chosen by hand"
-  (`Method.MANUAL`). For same-scan printings like Alpha vs Beta (the user's Lotus is Beta:
-  €22k vs €34k for Alpha). The user said Alpha/Beta detection itself isn't needed.
-- **Emblems and tokens** (uncommitted, device test passes): "E"/"T" rarity on the bottom line
-  means Scryfall's token set (`E 0017 DSK` is `tdsk/17`); an "Emblem" type line makes the title
-  "<planeswalker> Emblem". Live: the Kaito, Bane of Nightmares emblem.
-- All scans on the phone deleted on the user's request (2026-10-15): during development
-  scans are disposable.
+- Nothing; next card under the camera.
 
 ## Next
 
@@ -55,7 +60,9 @@ Last updated: 2026-10-15
   only the bottom line pins the printing alone (and the foil star). Idea: once the picture
   has the card's outline, OCR an enlarged crop of its bottom-left corner.
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
-  rotation and scale regardless of clutter (cases: card among pens, card in hand).
+  rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
+  card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric
+  Rites, recognised by text only).
 - Then test with the user's other cards one at a time: top-loader, old-frame unsleeved.
 - Scan list cleanup: device test runs add scans of whatever card is under the camera (offer
   the user to delete those).

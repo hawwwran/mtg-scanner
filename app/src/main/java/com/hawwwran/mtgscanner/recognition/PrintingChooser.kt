@@ -186,7 +186,7 @@ object PrintingChooser {
         return released - year in 0..1
     }
 
-    private fun ScryfallCard.hasNumber(number: String) = collectorNumber.trimStart('0') == number
+    private fun ScryfallCard.hasNumber(number: String) = sameCollectorNumber(number, collectorNumber)
 
     private fun sameArtist(ocr: String, actual: String): Boolean {
         val a = NameMatcher.normalise(ocr)
@@ -194,3 +194,7 @@ object PrintingChooser {
         return NameMatcher.boundedLevenshtein(a, b, 2) <= 2
     }
 }
+
+/** A number read off a card (leading zeros dropped) against Scryfall's. */
+fun sameCollectorNumber(read: String, scryfall: String): Boolean =
+    read.trimStart('0').equals(scryfall.trimStart('0'), ignoreCase = true)

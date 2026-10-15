@@ -102,9 +102,25 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   `Method.printingRank` orders how directly a printing was read, and `RepeatGuard` lets a more
   direct read correct the last add. A printing the user picked on the detail screen
   (`Method.MANUAL`, "Change printing") counts as exact and is never overwritten by a re-read.
+- Foil: a scan stores the evidence, not the result: the printing's `finishes`, the bottom lines
+  read with the ★ (`starLines`; "*" doesn't count, OCR reads the plain bullet that way) and
+  the finish the user picked (`finishByHand`). `ScanEntity.finish` (`finishOf`): the pick,
+  else a printing's only finish, else the star (foil, or etched where the printing has no
+  foil). A star line counts only with its number and only while it `isOf` the matched
+  printing: that rules out another card's line in view (a set alone can't, on a binder page
+  of one set), and a corrected printing re-decides. So every numbered star line read while a
+  card is in view goes to the scans added meanwhile (`StarTracker`: the last few; the previous
+  presence is kept for a slow lookup), including lines read after the add, which the voter no
+  longer passes on. Tried and dropped: tying lines to cards
+  by observation, and set-only lines under the title: each fix opened another case of a
+  neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
+  Scryfall has no EUR price for etched). Scan DB is version 2.
 - Image matching runs where text falls short: picking the printing of a title-only read
-  (`TITLE_AND_IMAGE`, before the artist/year heuristic), identifying a card with no readable
-  text (`IMAGE`), and telling which card the text belongs to when another card is in view
+  (`TITLE_AND_IMAGE`, before the artist/year heuristic) or of a title + set read whose number
+  wasn't read or named another card (`titleInSet`: only among that set's printings; showcase
+  and borderless frames share a set),
+  identifying a card with no readable text (`IMAGE`), and telling which card the text
+  belongs to when another card is in view
   (the frame reads two card names, or title and bottom line disagree): `resolve` then keeps
   only the text inside the outline of the card the picture shows (`VisualHit.outline`; OCR
   boxes and the photo share coordinates) and resolves that. Two whole cards side by side: the

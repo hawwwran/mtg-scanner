@@ -15,14 +15,14 @@ class VisualIndexTest {
     private fun randomHash() = LongArray(4) { random.nextLong() }
 
     /** Pooled names, as VisualIndex.load builds them. */
-    private fun index(n: Int): Pair<VisualIndex, List<CardHashes>> {
+    private fun index(n: Int, setOf: (Int) -> String = { "set" }): Pair<VisualIndex, List<CardHashes>> {
         val hashes = List(n) { CardHashes(randomHash(), randomHash()) }
         val full = LongArray(n * 4).also { a -> hashes.forEachIndexed { i, h -> h.full.copyInto(a, i * 4) } }
         val art = LongArray(n * 4).also { a -> hashes.forEachIndexed { i, h -> h.art.copyInto(a, i * 4) } }
         val index = VisualIndex(
             ids = Array(n) { "id$it" },
             names = Array(n) { namePool[random.nextInt(namePool.size)] },
-            sets = Array(n) { "set" },
+            sets = Array(n) { setOf(it) },
             numbers = Array(n) { "$it" },
             full = full,
             art = art,
@@ -88,5 +88,18 @@ class VisualIndexTest {
         assertEquals(0, hit.distance)
         assertNull(hit.nameMargin)
         assertNull(index.search(hashes[5], name = "No Such Card"))
+    }
+
+    @Test
+    fun `a search within a set keeps to the name's printings in it`() {
+        val (index, hashes) = index(300) { if (it % 2 == 0) "even" else "odd" }
+        val name = index.nameAt(5)
+        assertEquals(0, index.search(hashes[5], name, set = "odd")!!.distance)
+        val elsewhere = index.search(hashes[5], name, set = "even")!!
+        assertEquals("even", elsewhere.setCode)
+        assertTrue(elsewhere.distance > 0)
+        assertTrue(index.withTies(elsewhere, hashes[5], set = "even").ties.none { it == "id5" })
+        assertEquals(index.printingCount(name), index.printingCount(name, "even") + index.printingCount(name, "odd"))
+        assertNull(index.search(hashes[5], name, set = "nowhere"))
     }
 }
