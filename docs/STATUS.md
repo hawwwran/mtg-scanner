@@ -55,14 +55,18 @@ Last updated: 2026-10-15
   `docs/plans/decks-and-scan-toolbar.md`). Phase 1 (data: decks, color identity, price age
   and refresh, Scan DB v3, Scryfall rate limits) in `caa361c`. Phases 2-3 (deck list and deck
   screens, deck on the card detail, price ages and refresh buttons, scanner's target deck)
-  done and tried on the phone; Phase 4 (post-scan toolbar) next.
+  in `cffc6eb`. Phases 4-5 (post-scan toolbar: image opens a scan vs original slider with the
+  card cut out and straightened, set symbol + number open a two-level edition sheet, finish
+  chip, price with age, trash with Undo) tried on the phone; the fixes after that (Undo offer
+  kept by the view model, crop and set symbol loading) still need a device check.
 
 ## Next
 
 - **Bottom line read rate**: with the card about half the frame width (live sessions on
   2026-10-15) the collector line was rarely read; title, small print and picture covered, but
-  only the bottom line pins the printing alone (and the foil star). Idea: once the picture
-  has the card's outline, OCR an enlarged crop of its bottom-left corner.
+  only the bottom line pins the printing alone (and the foil star; the rainbow-foil Dawn of
+  Hope came out non-foil for this). Plan: `docs/plans/bottom-line-zoom.md` (OCR an enlarged,
+  straightened crop of the card's bottom-left once the picture has its outline).
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric

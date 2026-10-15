@@ -6,12 +6,14 @@ import androidx.room.Room
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.svg.SvgDecoder
 import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ScanRepository
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.CardRecognizer
+import com.hawwwran.mtgscanner.vision.CardCrops
 import com.hawwwran.mtgscanner.vision.CardDbUpdater
 import com.hawwwran.mtgscanner.vision.VisualDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +41,7 @@ class AppContainer(app: Application) {
     val catalog = CardCatalog(scryfall, File(app.filesDir, "catalog"))
     val visual = VisualDatabase(File(app.filesDir, "carddb"), app.assets)
     val recognizer = CardRecognizer(catalog, scryfall, visual)
+    val crops = CardCrops(visual, appScope)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
         .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3)
@@ -53,12 +56,16 @@ class AppContainer(app: Application) {
         check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
-                .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+                .components {
+                    add(OkHttpNetworkFetcherFactory(callFactory = { http }))
+                    add(SvgDecoder.Factory()) // set symbols
+                }
                 .build()
         }
         appScope.launch { catalog.keepFresh() }
         appScope.launch { scans.backfillColorIdentity() }
         appScope.launch { decks.validateTarget() }
+        appScope.launch { scans.sweepOrphanFiles() }
         appScope.launch {
             visual.initialize()
             CardDbUpdater(http, visual, BuildConfig.CARDDB_URL).update()

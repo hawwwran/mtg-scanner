@@ -118,17 +118,20 @@ object CardDetector {
         SLEEVE_INSETS.map { i -> expand(q, -i, -i, -i, -i).scaled(1 / scale) }
     }
 
-    /** The card at 488x680: warped at 2x, then area-downscaled (warpPerspective has no area mode). */
-    fun warp(rgb: Mat, quad: Quad): Mat = matScope {
-        val w2 = CardHasher.CARD_W * 2.0
-        val h2 = CardHasher.CARD_H * 2.0
+    /** The card at 488x680, as hashed. */
+    fun warp(rgb: Mat, quad: Quad): Mat = warpTo(rgb, quad, CardHasher.CARD_W, CardHasher.CARD_H)
+
+    /** The card at [width] x [height]: warped at 2x, then area-downscaled (warpPerspective has no area mode). */
+    fun warpTo(rgb: Mat, quad: Quad, width: Int, height: Int): Mat = matScope {
+        val w2 = width * 2.0
+        val h2 = height * 2.0
         val src = MatOfPoint2f(*quad.pts).tracked()
         val dst = MatOfPoint2f(Point(0.0, 0.0), Point(w2 - 1, 0.0), Point(w2 - 1, h2 - 1), Point(0.0, h2 - 1)).tracked()
         val big = Mat().tracked()
         val m = Geometry.getPerspectiveTransform(src, dst).tracked()
         Imgproc.warpPerspective(rgb, big, m, Size(w2, h2), Imgproc.INTER_LINEAR)
         val card = Mat()
-        Imgproc.resize(big, card, Size(CardHasher.CARD_W.toDouble(), CardHasher.CARD_H.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        Imgproc.resize(big, card, Size(width.toDouble(), height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         card
     }
 

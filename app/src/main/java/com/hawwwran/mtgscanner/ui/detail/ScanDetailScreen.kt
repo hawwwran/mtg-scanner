@@ -1,21 +1,14 @@
 package com.hawwwran.mtgscanner.ui.detail
 
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,7 +16,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,43 +31,35 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
-import com.hawwwran.mtgscanner.data.methodEnum
-import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
-import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.Method
-import com.hawwwran.mtgscanner.ui.formatEur
+import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
+import com.hawwwran.mtgscanner.ui.formatEur
+import com.hawwwran.mtgscanner.ui.formatPriceAge
+import com.hawwwran.mtgscanner.ui.formatUsd
 import com.hawwwran.mtgscanner.ui.inBackground
+import com.hawwwran.mtgscanner.ui.printing.EditionSheet
+import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import com.hawwwran.mtgscanner.ui.rememberNow
-import com.hawwwran.mtgscanner.ui.formatPriceAge
-import com.hawwwran.mtgscanner.ui.formatUsd
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
 import java.io.File
-import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -92,7 +76,7 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
     val isShown = rememberIsShown()
     var pickPrinting by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var zoomed by remember { mutableStateOf<Any?>(null) }
+    var comparing by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
     Scaffold(
@@ -119,8 +103,8 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LabeledImage("Your scan", File(s.photoPath), Modifier.weight(1f)) { zoomed = File(s.photoPath) }
-                LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { zoomed = s.imageUrl }
+                LabeledImage("Your scan", File(s.photoPath), Modifier.weight(1f)) { comparing = true }
+                LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { comparing = true }
             }
             val owned = s.finish
             val options = s.finishOptions
@@ -145,41 +129,19 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
         }
     }
 
-    zoomed?.let { model ->
-        Dialog(onDismissRequest = { zoomed = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { zoomed = null }) {
-                AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            }
-        }
-    }
+    if (comparing) scan?.let { ScanVsOriginalDialog(it, onDismiss = { comparing = false }) }
 
     if (pickPrinting) {
         scan?.let { s ->
-            PrintingPicker(
-                scan = s,
-                scryfall = container.scryfall,
-                onPick = { card ->
-                    pickPrinting = false
-                    saving = true
-                    val appContext = context.applicationContext
-                    // App scope: leaving the screen mustn't drop the pick halfway (language lookup).
-                    container.appScope.launch {
-                        try {
-                            repo.changePrinting(id) { container.scryfall.inLanguage(card, s.lang) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            // Deliberately wide, like the list loader: any failure means the pick didn't stick.
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(appContext, "Couldn't change the printing: ${e.message}", Toast.LENGTH_LONG).show()
-                            }
-                        } finally {
-                            saving = false
-                        }
-                    }
-                },
-                onDismiss = { pickPrinting = false },
-            )
+            EditionSheet(s, onPick = { card ->
+                pickPrinting = false
+                saving = true
+                val done = container.changePrinting(context, s, card)
+                scope.launch {
+                    done.await()
+                    saving = false
+                }
+            }, onDismiss = { pickPrinting = false })
         }
     }
 
@@ -254,116 +216,6 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
                 Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
                 Text(value, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(0.6f))
             }
-        }
-    }
-}
-
-private sealed interface PrintingList {
-    data object Loading : PrintingList
-    data class Loaded(val cards: List<ScryfallCard>, val complete: Boolean) : PrintingList
-    data class Failed(val message: String) : PrintingList
-}
-
-/**
- * The card's paper printings to pick from, oldest first, the current one marked. Loaded from
- * Scryfall when opened. The picture can't tell printings Scryfall shows with the same scan
- * apart (Alpha vs Beta), so the user picks. The list is English printings; the scan's
- * language is kept when the user picks (see [inLanguage]).
- */
-@Composable
-private fun PrintingPicker(scan: ScanEntity, scryfall: ScryfallClient, onPick: (ScryfallCard) -> Unit, onDismiss: () -> Unit) {
-    val list by produceState<PrintingList>(PrintingList.Loading, scan.scryfallId) {
-        value = try {
-            // Reversible cards have no oracle id of their own; their face's name finds the card's.
-            val oracleId = scryfall.cardById(scan.scryfallId)?.oracleId
-                ?: scryfall.cardByName(scan.name.substringBefore(" // "), null)?.oracleId
-            if (oracleId == null) {
-                PrintingList.Failed("Card not found on Scryfall")
-            } else {
-                val printings = scryfall.printings(oracleId)
-                // Too many to list them all (basic lands): the newest too, the likeliest in hand.
-                val cards = if (printings.complete) printings.cards else printings.cards + newestOrNone(scryfall, oracleId)
-                // Pages fetched one by one can repeat a printing if Scryfall's index shifts.
-                PrintingList.Loaded(cards.distinctBy { it.id }.sortedBy { it.releasedAt.orEmpty() }, printings.complete)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Deliberately wide: network, payload and lookup failures all just mean no list.
-            PrintingList.Failed(e.message ?: e.javaClass.simpleName)
-        }
-    }
-    val isCurrent = { card: ScryfallCard -> card.set == scan.setCode && card.collectorNumber == scan.collectorNumber }
-    val currentIsExact = scan.methodEnum?.exactPrinting == true
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Printing of ${scan.name}") },
-        text = {
-            when (val l = list) {
-                PrintingList.Loading -> CircularProgressIndicator()
-                is PrintingList.Failed -> Text("Couldn't load printings: ${l.message}")
-                is PrintingList.Loaded -> if (l.cards.isEmpty()) {
-                    Text("No paper printings found.")
-                } else {
-                    Column {
-                        if (!l.complete) {
-                            Text("Not every printing could be listed.", style = MaterialTheme.typography.bodySmall)
-                        }
-                        val listState = rememberLazyListState(initialFirstVisibleItemIndex = l.cards.indexOfFirst(isCurrent).coerceAtLeast(0))
-                        LazyColumn(Modifier.heightIn(max = 480.dp), state = listState) {
-                            items(l.cards, key = { it.id }) { card ->
-                                val current = isCurrent(card)
-                                // Tapping a guessed current printing confirms it; one read off the card needs no confirming.
-                                PrintingRow(card, current) { if (current && currentIsExact) onDismiss() else onPick(card) }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Best effort: without the newest printings the oldest ones still list. */
-private suspend fun newestOrNone(scryfall: ScryfallClient, oracleId: String): List<ScryfallCard> = try {
-    scryfall.newestPrintings(oracleId)
-} catch (e: IOException) {
-    emptyList()
-} catch (e: SerializationException) {
-    emptyList()
-}
-
-/** [card] in the scan's language when Scryfall has that printing in it, else as listed (also on failure). */
-private suspend fun ScryfallClient.inLanguage(card: ScryfallCard, lang: String): ScryfallCard {
-    if (lang == card.lang) return card
-    return try {
-        cardByCollector(card.set, card.collectorNumber, lang) ?: card
-    } catch (e: IOException) {
-        card
-    } catch (e: SerializationException) {
-        card
-    }
-}
-
-@Composable
-private fun PrintingRow(card: ScryfallCard, current: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .background(if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AsyncImage(model = card.smallImageUrl, contentDescription = null, modifier = Modifier.width(48.dp).height(67.dp))
-        Column(Modifier.weight(1f)) {
-            Text("${card.setName} (${card.set.uppercase()})", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                listOfNotNull("#${card.collectorNumber}", card.releasedAt?.take(4), card.rarity, "promo".takeIf { card.promo })
-                    .joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
     }
 }

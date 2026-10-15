@@ -27,28 +27,56 @@ class VisualMatcher(private val index: VisualIndex) {
     fun match(photo: Bitmap, name: String? = null, set: String? = null): VisualHit? = matScope {
         if (name != null && !index.has(name, set)) return@matScope null
         val inSet = set.takeIf { name != null }
+        val rgb = rgbOf(photo)?.tracked() ?: return@matScope null
+        val refined = find(rgb, name, inSet) ?: return@matScope null
+        // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
+        // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
+        val outline = List(8) { i -> refined.quad.pts[i / 2].let { if (i % 2 == 0) it.x else it.y } }
+        index.withTies(refined.hit, refined.hashes, inSet).copy(outline = outline)
+    }
+
+    /**
+     * Card [name] cut out of [photo], straightened and upright at [width] x [height], when the
+     * picture confidently shows it. Null for a name the index doesn't have: a search over all
+     * cards would find another card in view. For showing, not matching.
+     */
+    fun cardImage(photo: Bitmap, name: String, width: Int, height: Int): Bitmap? = matScope {
+        if (!index.has(name)) return@matScope null
+        val rgb = rgbOf(photo)?.tracked() ?: return@matScope null
+        val found = find(rgb, name, null)?.takeIf { isConfident(it.hit, name) } ?: return@matScope null
+        val card = CardDetector.warpTo(rgb, found.quad, width, height).tracked()
+        if (found.upsideDown) Core.rotate(card, card, Core.ROTATE_180)
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { Utils.matToBitmap(card, it) }
+    }
+
+    /** RGB pixels of [photo]; null when it can't be converted (memory pressure). */
+    private fun rgbOf(photo: Bitmap): Mat? = matScope {
         // bitmapToMat takes only ARGB_8888 / RGB_565; 10-bit HEIF or 16-bit PNG decode to others.
         val argb = if (photo.config == Bitmap.Config.ARGB_8888) photo else photo.copy(Bitmap.Config.ARGB_8888, false)
         if (argb == null) return@matScope null // copy fails under memory pressure
         val rgba = Mat().tracked()
         Utils.bitmapToMat(argb, rgba)
         if (argb !== photo) argb.recycle()
-        val rgb = Mat().tracked()
-        Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-        rgba.release()
+        val rgb = Mat()
+        try {
+            Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
+        } catch (e: Exception) {
+            rgb.release() // handed out untracked: the caller tracks it only once it's returned
+            throw e
+        }
+        rgb
+    }
 
-        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name, inSet)
+    /** The best candidate quad: the fast detectors, GrabCut when they aren't convincing, then aligned. */
+    private fun find(rgb: Mat, name: String?, set: String?): Candidate? {
+        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name, set)
         val chosen = if (fast != null && isConfident(fast.hit, name)) {
             fast
         } else {
-            val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name, inSet)
+            val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name, set)
             listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.hit, b.hit, name) === a.hit) a else b }
-        } ?: return@matScope null
-        val refined = align(rgb, chosen, name, inSet)
-        // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
-        // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
-        val outline = List(8) { i -> refined.quad.pts[i / 2].let { if (i % 2 == 0) it.x else it.y } }
-        index.withTies(refined.hit, refined.hashes, inSet).copy(outline = outline)
+        } ?: return null
+        return align(rgb, chosen, name, set)
     }
 
     private fun hashAt(rgb: Mat, quad: Quad, upsideDown: Boolean): CardHashes {

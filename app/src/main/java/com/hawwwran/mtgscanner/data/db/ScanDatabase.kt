@@ -68,7 +68,10 @@ data class ScanEntity(
      * before it was stored, until the backfill fills it in.
      */
     val colorIdentity: String? = null,
-) : PricedCopy
+) : PricedCopy {
+    /** Scryfall's bigger image of the same card (672x936). */
+    val largeImageUrl: String? get() = imageUrl?.replace("/normal/", "/large/")
+}
 
 @Dao
 interface ScanDao {
@@ -108,6 +111,9 @@ interface ScanDao {
 
     @Query("SELECT photoPath FROM scans WHERE deckId = :deckId")
     suspend fun photosInDeck(deckId: Long): List<String>
+
+    @Query("SELECT photoPath FROM scans")
+    suspend fun photoPaths(): List<String>
 
     @Query("UPDATE scans SET deckId = :deckId WHERE id = :id")
     suspend fun moveToDeck(id: Long, deckId: Long?)

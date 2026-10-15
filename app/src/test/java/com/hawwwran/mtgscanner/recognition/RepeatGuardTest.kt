@@ -20,6 +20,17 @@ class RepeatGuardTest {
     }
 
     @Test
+    fun `a deleted false match isn't re-added while in view, another printing of it is`() {
+        guard.recorded(7, "ltr-307", "Elrond, Lord of Rivendell", Method.TITLE_AND_IMAGE, 0)
+        guard.deleted(7, "ltr-307")
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("ltr-307", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("ltr-799", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+        // Undone: the scan counts again, and a better read upgrades it.
+        guard.restored(7)
+        assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("ltr-307", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
     fun `an exact read upgrades an earlier title-only add`() {
         guard.recorded(7, "mh2-default", "Sungrass Prairie", Method.NAME_ONLY, 0)
         assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))

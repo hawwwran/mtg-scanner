@@ -1,6 +1,7 @@
 package com.hawwwran.mtgscanner.data.scryfall
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -97,7 +98,11 @@ private data class NamedCard(val name: String)
 private data class SetsResponse(val data: List<SetEntry>)
 
 @Serializable
-private data class SetEntry(val code: String, val digital: Boolean = false)
+private data class SetEntry(
+    val code: String,
+    val digital: Boolean = false,
+    @SerialName("icon_svg_uri") val iconSvgUri: String? = null,
+)
 
 /** A title's paper printings; [complete] is false when the search was cut off at the page limit. */
 data class Printings(val cards: List<ScryfallCard>, val complete: Boolean)
@@ -122,6 +127,10 @@ class ScryfallClient(private val http: OkHttpClient) {
     private val notFound: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val printingsCache = ConcurrentHashMap<String, Printings>()
     private val newestCache = ConcurrentHashMap<String, List<ScryfallCard>>()
+    @Volatile
+    private var setIcons: Map<String, String>? = null
+    private var setIconsFailedAt = 0L
+    private val setIconsLoad = Mutex()
     private val general = Throttle(GENERAL_INTERVAL_MS)
     private val strict = STRICT_ENDPOINTS.associateWith { Throttle(STRICT_INTERVAL_MS) }
 
@@ -137,6 +146,38 @@ class ScryfallClient(private val http: OkHttpClient) {
     }
 
     suspend fun cardById(id: String): ScryfallCard? = cached("i:$id") { url("cards", id) }?.takeUnless { it.digital }
+
+    /**
+     * The set's symbol (SVG, black; tinted by the caller), or null for a set Scryfall doesn't
+     * know. All sets' symbols come with one `/sets` request per process (or with [paperSetCodes]).
+     */
+    suspend fun setIcon(code: String): String? {
+        setIcons?.let { return it[code] }
+        return setIconsLoad.withLock {
+            setIcons ?: run {
+                // After a failure (offline) not again for a minute: each icon on screen asks.
+                if (System.currentTimeMillis() - setIconsFailedAt < SET_RETRY_MS) throw IOException("Set list unavailable")
+                try {
+                    // Not cancelled with the icon that asked: the download would be thrown away.
+                    withContext(NonCancellable) { allSets() }
+                } catch (e: IOException) {
+                    setIconsFailedAt = System.currentTimeMillis()
+                    throw e
+                }
+                setIcons!!
+            }
+        }[code]
+    }
+
+    /** Also publishes the symbols, whole: a reader never sees a half-filled map. */
+    private suspend fun allSets(): List<SetEntry> {
+        val body = getRequired(url("sets"))
+        return withContext(Dispatchers.Default) {
+            json.decodeFromString<SetsResponse>(body).data.also { sets ->
+                setIcons = sets.mapNotNull { set -> set.iconSvgUri?.let { set.code to it } }.toMap()
+            }
+        }
+    }
 
     /**
      * Fresh copies (today's prices) of the cards with these ids, past the cache: one list per
@@ -220,7 +261,7 @@ class ScryfallClient(private val http: OkHttpClient) {
 
     /** Set codes of paper sets; online-only sets (Vintage Masters, Alchemy) are left out. */
     suspend fun paperSetCodes(): List<String> =
-        json.decodeFromString<SetsResponse>(getRequired(url("sets"))).data.filterNot { it.digital }.map { it.code }
+        allSets().filterNot { it.digital }.map { it.code }
 
     private enum class SearchEnd { COMPLETE, PAGE_LIMIT, BROKEN }
 
@@ -301,6 +342,7 @@ class ScryfallClient(private val http: OkHttpClient) {
         private const val STRICT_INTERVAL_MS = 500L
         private val STRICT_ENDPOINTS = listOf("/cards/search", "/cards/named", "/cards/random", "/cards/collection")
         private const val RATE_LIMITED_MS = 30_000L
+        private const val SET_RETRY_MS = 60_000L
         private const val COLLECTION_MAX = 75
         private val JSON = "application/json".toMediaType()
         private const val MAX_PAGES = 4

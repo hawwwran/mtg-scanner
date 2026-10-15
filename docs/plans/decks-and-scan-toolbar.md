@@ -1,6 +1,6 @@
 # Decks and the scan toolbar
 
-In progress (2026-10-15): Phases 1-3 done. The user answered the open questions the same day (see Answers).
+In progress (2026-10-15): Phases 1-5 done; 4-5 tried on the phone before their last review fixes. The user answered the open questions the same day (see Answers).
 
 ## What the user asked for
 
@@ -32,8 +32,8 @@ In progress (2026-10-15): Phases 1-3 done. The user answered the open questions 
   them later.
 - **Set icons** come from Scryfall's set list (`icon_svg_uri`), loaded by Coil with the SVG
   decoder (`io.coil-kt.coil3:coil-svg`, same version as coil-compose) and kept in Coil's disk
-  cache. They are monochrome, so they get tinted by rarity (common: onSurface, uncommon:
-  silver, rare: gold, mythic: orange-red).
+  cache. They are monochrome, so they get tinted by rarity (common: grey, uncommon: silver,
+  rare: gold, mythic: orange-red; onSurface in the edition sheet).
 - **Deck price** = sum of each scan's owned-finish EUR price (`priceEurOwned`, as the list
   total does now), with "+N without €" when some cards have no EUR price (etched).
 - **Scanning into a deck**: the scanner shows the target deck ("Unsorted" by default) and
@@ -58,9 +58,9 @@ In progress (2026-10-15): Phases 1-3 done. The user answered the open questions 
 - Backfill: rows with `colorIdentity` null get it from Scryfall in the background at launch,
   75 printings per request (`/cards/collection`), written in one transaction. A printing
   Scryfall no longer has stays null and is asked for again at the next launch.
-- Set info (Phase 4): `CardCatalog` keeps name, release date and icon URI per paper set from
-  `/sets` (fetched already for the set codes; the cache file gets a new name so the old cache
-  isn't read with a different shape).
+- Set icons (Phase 4): `ScryfallClient.setIcon(code)` reads every set's symbol from one `/sets`
+  request per process (Coil keeps the SVGs on disk); set names and years for the edition sheet
+  come with the printings themselves.
 - `DeckRepository.observeSummaries()`: per-deck rows. Count, price and colors come from the
   scans in Kotlin, because the owned finish is derived (`PricedCopy.finish`), not a column; a
   lighter row (`DeckCard`, no photo or OCR text) is read for it.
@@ -105,13 +105,14 @@ its scans and their photos are deleted (user).
 in one frame with a draggable vertical divider: left of it the scan, right of it the original
 (before/after slider). Both are shown at the card's aspect, so the scan has to be the card
 itself, not the whole camera frame:
-- the card crop is made when the comparison first opens: `VisualMatcher.match(photo, name)`
-  finds the card's outline in the stored photo (restricted to the matched card's printings,
-  so it finds the right card even with another in view), the crop is perspective-corrected
-  (`CardDetector.warp`, turned upright if it matched upside down) and saved next to the photo
-  (`<photo>-card.jpg`), so later opens are instant;
-- no outline found: the whole photo, centred and cropped to the card's aspect;
-- Scryfall image: `large` (672x936) when the screen is wide enough, else `normal`.
+- the card crop is made when the comparison first opens (`vision/CardCrops`):
+  `VisualMatcher.cardImage` finds the card in the stored photo (restricted to the matched
+  card's printings, so it finds the right card even with another in view) and straightens it
+  at 672x936 (`CardDetector.warpTo`, turned upright if it matched upside down); saved next to
+  the photo (`<photo>-card.jpg`), so later opens are instant;
+- no card found: the whole photo, centred and cropped to the card's aspect (not searched
+  again in the same session);
+- Scryfall image: `large` (672x936), the crop's size.
 The detail screen's two images open the same view.
 
 ## Scan toolbar
@@ -128,12 +129,12 @@ the DB, so every edit (from here or the detail screen) shows at once.
 
 | Element | Tap |
 |---|---|
-| Card image (Scryfall small) | Scan vs original slider (below the table) |
+| Card image (Scryfall's) | Scan vs original slider (below the table) |
 | Name | Nothing |
 | Set icon + "LTR #307" | Edition sheet |
-| Finish chip ("Non-foil" / "Foil" / "Etched") | Next finish the printing comes in (`pickFinish`); disabled when it has one |
+| Finish chip ("Non-foil" / "Foil" / "Etched") | Next finish the printing comes in (`ScanRepository.stepFinish`, worked out from the stored one in the ordered pick queue, so quick taps add up); disabled when it has one |
 | Price | Owned finish's EUR (USD if no EUR); not clickable |
-| Trash | Deletes the scan, with a 5 s "Deleted · Undo" snackbar instead of a confirm dialog. The row goes at once; the photo file only when the snackbar closes without Undo (Undo puts the row back) |
+| Trash | Deletes the scan, with a "Deleted · Undo" offer (8 s, kept by the view model; only the newest delete) instead of a confirm dialog. The row goes at once, the photo when the offer runs out (Undo puts the row back); files a killed app left behind are swept at launch |
 
 **Edition sheet** (bottom sheet, two levels, from `scryfall.printings(oracleId)`, grouped by
 set):
@@ -173,9 +174,9 @@ after every run).
 2. **Decks and Deck screens** (done), navigation, Deck row on the detail screen, deck delete dialog,
    price ages everywhere, refresh buttons (deck screen, card detail).
 3. **Scanner target deck** (done): chip, menu, new deck, persisted target; adds go to it.
-4. **Toolbar**: layout, finish chip, trash + undo, set info in the catalog and set icons
-   (coil-svg), the scan vs original slider (also from the detail screen).
-5. **Edition sheet**: shared printings loader, two levels, pause while open; the detail
+4. **Toolbar** (done): layout, finish chip, trash + undo, set icons (coil-svg, one `/sets`
+   request), the scan vs original slider (also from the detail screen).
+5. **Edition sheet** (done): shared printings loader, two levels, pause while open; the detail
    screen's "Change printing" switches to it.
 6. Docs: STATUS, CLAUDE.md (architecture: decks, toolbar, sheet).
 

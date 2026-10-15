@@ -75,7 +75,15 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
   `/cards/collection` (75 ids per request); `pricesAt` says when a scan's prices were fetched.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
-  throttles frames) and `ScanViewModel`. `ui/decks` (deck list, a deck's cards, `DeckPicker`), `ui/detail`: Compose screens.
+  throttles frames) and `ScanViewModel`.
+  After each add `ScanToolbar` shows the scan for quick edits (finish step, edition sheet,
+  delete with Undo: the row goes at once, the photo when the view model's Undo offer runs out;
+  files left by a killed app are swept at launch); the scanner holds
+  (`holdScanning`, per holder) while a picker or sheet is open.
+- `ui/printing`: `EditionSheet` (pick a printing edition first; also the detail screen's
+  "Change printing"), `SetIcon`, printing list loading. `ui/compare`: the scan vs original
+  slider; `vision/CardCrops` cuts the card out of the stored photo (picture match restricted to
+  the scan's card) and keeps `<photo>-card.jpg` next to it. `ui/decks` (deck list, a deck's cards, `DeckPicker`), `ui/detail`: Compose screens.
   Work that must outlive a screen (refresh, deck changes, deletes) runs through
   `AppContainer.inBackground`.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and

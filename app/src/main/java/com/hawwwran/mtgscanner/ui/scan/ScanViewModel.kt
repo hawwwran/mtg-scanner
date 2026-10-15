@@ -13,23 +13,20 @@ import com.google.mlkit.vision.common.InputImage
 import com.hawwwran.mtgscanner.MtgScannerApp
 import com.hawwwran.mtgscanner.data.ScanSource
 import com.hawwwran.mtgscanner.data.UpgradeResult
-import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.decodeForScan
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.recognition.DetailsPool
 import com.hawwwran.mtgscanner.recognition.FrameReading
-import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.recognition.Observation
 import com.hawwwran.mtgscanner.recognition.RepeatGuard
 import com.hawwwran.mtgscanner.recognition.Resolution
 import com.hawwwran.mtgscanner.recognition.ScanVoter
 import com.hawwwran.mtgscanner.recognition.StarLine
 import com.hawwwran.mtgscanner.recognition.StarTracker
-import com.hawwwran.mtgscanner.ui.formatEur
-import com.hawwwran.mtgscanner.ui.formatUsd
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -44,8 +41,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
-data class LastAdded(val id: Long, val title: String, val detail: String)
-
 data class ScanUiState(
     val catalogReady: Boolean = false,
     /** What the camera reads right now, e.g. "WHO #311 · Sungrass Prairie". */
@@ -53,7 +48,10 @@ data class ScanUiState(
     val paused: Boolean = false,
     val torch: Boolean = false,
     val zoom: Float = 1f,
-    val lastAdded: LastAdded? = null,
+    /** The last card added or updated, as stored now (edits show at once); null once deleted. */
+    val lastAdded: ScanEntity? = null,
+    /** A toolbar delete that can still be undone. */
+    val undo: UndoOffer? = null,
     val scanCount: Int = 0,
     val galleryBusy: Boolean = false,
     /** OCR + matching time of the last camera frame; shown so slow devices are obvious. */
@@ -61,6 +59,8 @@ data class ScanUiState(
     /** Entries in the image-hash database; null = not installed (text recognition only). */
     val imageDbSize: Int? = null,
 )
+
+data class UndoOffer(val scan: ScanEntity, val token: Long)
 
 sealed interface ScanEvent {
     data object Added : ScanEvent
@@ -223,8 +223,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             Triple(id, upgradedId != null, missed)
                         }
                         if (missedStars.isNotEmpty()) addStarLines(id, missedStars)
-                        val verb = if (upgraded) "Updated" else "Added"
-                        showLastAdded(id, "$verb: ${card.name}")
+                        showLastAdded(id)
                         _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
                     }
                 }
@@ -238,26 +237,91 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private var lastAddedWatch: Job? = null
 
-    /** Follows the scan, so a printing changed on its detail screen shows here too. */
-    private fun showLastAdded(id: Long, title: String) {
+    /** Follows the scan, so an edit (here or on its detail screen) shows at once. */
+    private fun showLastAdded(id: Long) {
         lastAddedWatch?.cancel()
         lastAddedWatch = viewModelScope.launch {
-            scans.observe(id).collect { scan ->
-                _state.update { it.copy(lastAdded = scan?.let { s -> LastAdded(id, title, summary(s)) }) }
+            scans.observe(id).collect { scan -> _state.update { it.copy(lastAdded = scan) } }
+        }
+    }
+
+    /** The newest toolbar delete, undoable until [timer] runs out. Main thread only. */
+    private class PendingDelete(val scan: ScanEntity, val token: Long, val timer: Job)
+
+    private var pendingDelete: PendingDelete? = null
+    private var deleteTokens = 0L
+
+    /**
+     * A false match: the row goes at once, its files when the Undo offer runs out. Only the
+     * newest delete is offered; a newer one ends the older offer.
+     */
+    fun deleteScan(id: Long) {
+        viewModelScope.launch {
+            val removed = try {
+                // Under the add lock: a resolution in flight finishes first, and the guard learns
+                // of the delete before the next one decides (a card still in view stays deleted).
+                addLock.withLock {
+                    scans.remove(id)?.also { repeatGuard.deleted(id, it.scryfallId) }
+                }
+            } catch (e: SQLiteException) {
+                _events.emit(ScanEvent.Message("Couldn't delete: ${e.message}"))
+                null
+            } ?: return@launch
+            pendingDelete?.let(::endOffer)
+            val token = ++deleteTokens
+            val timer = launch {
+                delay(UNDO_MS)
+                pendingDelete?.takeIf { it.token == token }?.let(::endOffer)
+            }
+            offer(PendingDelete(removed, token, timer))
+        }
+    }
+
+    /** The one place the offer changes: the screen's state follows [pendingDelete]. */
+    private fun offer(pending: PendingDelete?) {
+        pendingDelete = pending
+        _state.update { it.copy(undo = pending?.let { p -> UndoOffer(p.scan, p.token) }) }
+    }
+
+    /** The offer ends unused: the scan's files go. */
+    private fun endOffer(pending: PendingDelete) {
+        if (pendingDelete === pending) offer(null)
+        pending.timer.cancel()
+        discard(pending.scan)
+    }
+
+    fun undoDelete(token: Long) {
+        val pending = pendingDelete?.takeIf { it.token == token }
+        if (pending == null) {
+            _events.tryEmit(ScanEvent.Message("Too late to undo"))
+            return
+        }
+        offer(null)
+        pending.timer.cancel()
+        val epoch = voter.presenceEpoch
+        container.appScope.launch {
+            try {
+                // One step for the scanner's decisions: the row is back exactly when it counts again.
+                addLock.withLock {
+                    scans.restore(pending.scan)
+                    repeatGuard.restored(pending.scan.id)
+                }
+                // Star lines read while it was gone went nowhere (no row to add them to).
+                scans.addStarLines(pending.scan.id, stars.linesOf(epoch))
+            } catch (e: SQLiteException) {
+                // The files stay: the launch sweep removes them if the row never comes back.
+                _events.emit(ScanEvent.Message("Couldn't restore ${pending.scan.name}: ${e.message}"))
             }
         }
     }
 
-    private fun summary(scan: ScanEntity): String {
-        val method = scan.methodEnum
-        val price = scan.priceEurOwned?.let(::formatEur) ?: scan.priceUsdOwned?.let(::formatUsd) ?: "no price"
-        val printing = "${scan.setCode.uppercase()} #${scan.collectorNumber}" + when {
-            method?.byHand == true -> " (chosen by hand)"
-            method?.exactPrinting == true -> ""
-            method?.byPicture == true -> " (matched by picture)"
-            else -> " (printing unverified)"
-        }
-        return listOfNotNull(printing, scan.finish.tag, price).joinToString(" · ")
+    private fun discard(scan: ScanEntity) {
+        container.appScope.launch { scans.discardFiles(scan) }
+    }
+
+    /** The finish chip: the printing's next finish (non-foil, foil, etched as it has them). */
+    fun nextFinish(scan: ScanEntity) {
+        scans.stepFinish(scan.id) { e -> _events.tryEmit(ScanEvent.Message("Couldn't save: ${e.message}")) }
     }
 
     private fun describe(reading: FrameReading): String = listOfNotNull(
@@ -270,6 +334,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         analyzer.enabled = false
         analysisExecutor.shutdown()
+        // An Undo offer still open dies with the screen: then it's gone for good.
+        pendingDelete?.let { discard(it.scan) }
     }
 
     private companion object {
@@ -279,3 +345,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
 /** Failures a scan can hit at runtime; they become a message instead of crashing the scanner. */
 private fun Exception.isScanFailure() = isIoOrDbFailure() || this is MlKitException
+
+/** How long a toolbar delete can be undone. */
+private const val UNDO_MS = 8_000L

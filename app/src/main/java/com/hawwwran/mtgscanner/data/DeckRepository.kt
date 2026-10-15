@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * One row of the deck list. [deck] null = Unsorted (scans in no deck). [priceEur] sums the
@@ -110,7 +109,7 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
             scans.photosInDeck(id).also { decks.delete(id) } // cascades to the scans
         }
         clearTargetIf(id)
-        withContext(Dispatchers.IO) { photos.forEach { File(it).delete() } }
+        withContext(Dispatchers.IO) { photos.flatMap(::scanFiles).forEach { it.delete() } }
     }
 
     private companion object {

@@ -22,7 +22,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.FlashOff
@@ -51,8 +49,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,15 +68,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.inBackground
+import com.hawwwran.mtgscanner.ui.printing.EditionSheet
+import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import kotlinx.coroutines.launch
 
@@ -99,6 +101,26 @@ fun ScanScreen(
 
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.scanFromGallery(uri)
+    }
+
+    val undoHost = remember { SnackbarHostState() }
+    val undo = state.undo
+    LaunchedEffect(undo?.token) {
+        if (undo == null) return@LaunchedEffect
+        val result = undoHost.showSnackbar("Deleted ${undo.scan.name}", actionLabel = "Undo", duration = SnackbarDuration.Indefinite)
+        if (result == SnackbarResult.ActionPerformed) vm.undoDelete(undo.token)
+    }
+    // The toolbar's editors open for the scan they were opened on; scanning holds meanwhile, so
+    // a new card can't replace the toolbar mid-edit.
+    var editing by remember { mutableStateOf<Long?>(null) }
+    var comparing by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(editing) { vm.holdScanning("edition sheet", editing != null) }
+    LaunchedEffect(comparing) { vm.holdScanning("comparison", comparing != null) }
+    // A deleted or replaced scan closes what was open for it (an undo doesn't reopen it).
+    val shownId = state.lastAdded?.id
+    LaunchedEffect(shownId) {
+        if (editing != shownId) editing = null
+        if (comparing != shownId) comparing = null
     }
 
     LaunchedEffect(Unit) {
@@ -135,18 +157,18 @@ fun ScanScreen(
             StatusBar(state)
             TargetDeckChip { vm.holdScanning("deck menu", it) }
             Spacer(Modifier.weight(1f))
-            state.lastAdded?.let { last ->
-                Column(
-                    Modifier
-                        .padding(horizontal = 12.dp)
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
-                        .clickable { onOpenScan(last.id) }
-                        .padding(12.dp),
-                ) {
-                    Text(last.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(last.detail, style = MaterialTheme.typography.bodyMedium)
-                }
+            // The Undo offer is state: it shows for as long as the view model keeps it open
+            // (also after the screen comes back), in its own host, apart from messages.
+            SnackbarHost(undoHost)
+            state.lastAdded?.let { scan ->
+                ScanToolbar(
+                    scan,
+                    onImage = { comparing = scan.id },
+                    onEdition = { editing = scan.id },
+                    onFinish = { vm.nextFinish(scan) },
+                    onDelete = { vm.deleteScan(scan.id) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
             }
             Controls(
                 state = state,
@@ -158,6 +180,19 @@ fun ScanScreen(
             )
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.Center))
+    }
+
+    val shown = state.lastAdded
+    if (shown != null && editing == shown.id) {
+        val context = LocalContext.current
+        val container = rememberContainer()
+        EditionSheet(shown, onPick = { card ->
+            editing = null
+            container.changePrinting(context, shown, card)
+        }, onDismiss = { editing = null })
+    }
+    if (shown != null && comparing == shown.id) {
+        ScanVsOriginalDialog(shown, onDismiss = { comparing = null })
     }
 }
 

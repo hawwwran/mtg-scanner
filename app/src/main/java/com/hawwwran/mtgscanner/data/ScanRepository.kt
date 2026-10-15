@@ -131,16 +131,23 @@ class ScanRepository(
         }
     }
 
-    private class FinishPick(val id: Long, val finish: Finish, val onFailure: (SQLiteException) -> Unit)
+    /** [finish] picks that finish; null steps to the printing's next one, from what is stored. */
+    private class FinishPick(val id: Long, val finish: Finish?, val onFailure: (SQLiteException) -> Unit)
 
-    /** One consumer saves picks in the order made: quick taps end on the last one. */
+    /** One consumer saves picks in the order made: quick taps end on the last one, steps add up. */
     private val finishPicks = Channel<FinishPick>(Channel.UNLIMITED)
 
     init {
         scope.launch {
             for (pick in finishPicks) {
                 try {
-                    updates.withLock { dao.setFinishByHand(pick.id, pick.finish.name) }
+                    updates.withLock {
+                        val finish = pick.finish ?: dao.get(pick.id)?.let { scan ->
+                            val options = scan.finishOptions
+                            options[(options.indexOf(scan.finish) + 1) % options.size]
+                        }
+                        finish?.let { dao.setFinishByHand(pick.id, it.name) }
+                    }
                 } catch (e: SQLiteException) {
                     pick.onFailure(e)
                 }
@@ -151,6 +158,11 @@ class ScanRepository(
     /** The finish the user picked; saved in the background, [onFailure] runs off the main thread. */
     fun pickFinish(id: Long, finish: Finish, onFailure: (SQLiteException) -> Unit) {
         finishPicks.trySend(FinishPick(id, finish, onFailure))
+    }
+
+    /** The toolbar's finish chip: the printing's next finish after the stored one. */
+    fun stepFinish(id: Long, onFailure: (SQLiteException) -> Unit) {
+        finishPicks.trySend(FinishPick(id, null, onFailure))
     }
 
     /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */
@@ -218,10 +230,44 @@ class ScanRepository(
     }
 
     suspend fun delete(id: Long) {
-        val scan = dao.get(id) ?: return
-        dao.delete(id)
-        withContext(Dispatchers.IO) { File(scan.photoPath).delete() }
+        remove(id)?.let { discardFiles(it) }
     }
+
+    /** Deletes the row but keeps its files, so an undo can [restore] it; else [discardFiles]. */
+    suspend fun remove(id: Long): ScanEntity? = updates.withLock { dao.get(id)?.also { dao.delete(id) } }
+
+    /** Puts a removed scan back as it was, same id; in Unsorted if its deck went meanwhile. */
+    suspend fun restore(scan: ScanEntity) {
+        updates.withLock {
+            try {
+                dao.insert(scan)
+            } catch (e: SQLiteConstraintException) {
+                if (scan.deckId == null) throw e
+                dao.insert(scan.copy(deckId = null))
+            }
+        }
+    }
+
+    /**
+     * Deletes files no scan points to: a delete whose Undo offer was cut short by the app being
+     * killed leaves them. Only old ones: a photo is saved just before its row is inserted.
+     */
+    suspend fun sweepOrphanFiles() {
+        val kept = try {
+            dao.photoPaths().flatMap(::scanFiles).map { it.absolutePath }.toHashSet()
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "Orphan sweep skipped", e)
+            return
+        }
+        withContext(Dispatchers.IO) {
+            val before = System.currentTimeMillis() - ORPHAN_MIN_AGE_MS
+            photoDir.listFiles().orEmpty()
+                .filter { it.absolutePath !in kept && it.lastModified() < before }
+                .forEach { it.delete() }
+        }
+    }
+
+    suspend fun discardFiles(scan: ScanEntity) = withContext(Dispatchers.IO) { scanFiles(scan.photoPath).forEach { it.delete() } }
 
     private fun savePhoto(photo: Bitmap): File {
         photoDir.mkdirs()
@@ -240,6 +286,7 @@ class ScanRepository(
     private companion object {
         const val TAG = "ScanRepository"
         const val MAX_PHOTO_SIDE = 2000
+        const val ORPHAN_MIN_AGE_MS = 10 * 60_000L
     }
 }
 
@@ -279,3 +326,9 @@ private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
         nameAgrees = found.nameAgrees,
     )
 }
+
+/** The straightened card cut out of a scan's photo (made on demand, see vision.CardCrops). */
+fun cardCropFile(photoPath: String): File = File(photoPath.removeSuffix(".jpg") + "-card.jpg")
+
+/** Every file a scan keeps: its photo and the card crop. */
+fun scanFiles(photoPath: String): List<File> = listOf(File(photoPath), cardCropFile(photoPath))

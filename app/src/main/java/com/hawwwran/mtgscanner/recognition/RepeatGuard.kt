@@ -18,7 +18,8 @@ class RepeatGuard {
 
     private var last: Entry? = null
 
-    private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int)
+    /** [deleted]: the user deleted that scan (a false match) while the card was still in view. */
+    private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int, val deleted: Boolean = false)
 
     /** The scan last added for this card name in this presence epoch, if any. */
     fun previous(name: String, epoch: Int): Long? = last?.takeIf { it.epoch == epoch && it.name == name }?.scanId
@@ -31,12 +32,25 @@ class RepeatGuard {
     fun decide(cardId: String, name: String, method: Method, epoch: Int): Decision {
         val prev = last
         if (prev == null || prev.epoch != epoch || prev.name != name) return Decision.Add
+        // Deleted as a false match: the same printing read again while the card stays in view
+        // isn't re-added; another printing of it (the right one, read better) is.
+        if (prev.deleted) return if (cardId == prev.cardId) Decision.Skip else Decision.Add
         val rank = method.printingRank
         return when {
             rank == MAX_RANK && prev.rank == MAX_RANK -> if (cardId == prev.cardId) Decision.Skip else Decision.Add
             rank > prev.rank -> Decision.Upgrade(prev.scanId)
             else -> Decision.Skip
         }
+    }
+
+    /** [cardId]: the printing the scan held when deleted (the user may have picked another by hand). */
+    fun deleted(scanId: Long, cardId: String) {
+        last = last?.takeIf { it.scanId == scanId }?.copy(cardId = cardId, deleted = true) ?: last
+    }
+
+    /** The delete was undone: the scan counts again. */
+    fun restored(scanId: Long) {
+        last = last?.takeIf { it.scanId == scanId }?.copy(deleted = false) ?: last
     }
 
     fun recorded(scanId: Long, cardId: String, name: String, method: Method, epoch: Int) {
