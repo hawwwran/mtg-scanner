@@ -3,6 +3,7 @@ package com.hawwwran.mtgscanner.vision
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
+import kotlin.math.hypot
 
 /** One database hit. Distances are Hamming bits over both hashes (0..512). */
 data class VisualHit(
@@ -22,7 +23,36 @@ data class VisualHit(
      * can't choose among these; [VisualMatcher] fills it for the final hit only.
      */
     val ties: List<String> = listOf(scryfallId),
-)
+    /**
+     * Corners TL, TR, BR, BL of the matched card in the photo (x0, y0 .. x3, y3), as
+     * [VisualMatcher] found it; null for a hit not made from a photo.
+     */
+    val outline: List<Double>? = null,
+) {
+    /**
+     * Whether the point lies on the card [outline] (convex, clockwise on screen); true without
+     * one. Border text (set line, copyright) sits a few percent in from the edge, and the crop
+     * can be a little inside the card (a sleeve inset), so up to 5 % of the card's size across
+     * that edge outside still counts.
+     */
+    fun covers(x: Double, y: Double): Boolean {
+        val o = outline ?: return true
+        fun corner(i: Int) = o[2 * (i % 4)] to o[2 * (i % 4) + 1]
+        return (0 until 4).all { i ->
+            val (ax, ay) = corner(i)
+            val (bx, by) = corner(i + 1)
+            val (cx, cy) = corner(i + 2)
+            // The adjacent edge's length: the card's size across this edge.
+            val across = hypot(cx - bx, cy - by)
+            // Signed distance from the edge, positive inside.
+            ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / hypot(bx - ax, by - ay) >= -BORDER_SLACK * across
+        }
+    }
+
+    private companion object {
+        const val BORDER_SLACK = 0.05
+    }
+}
 
 /**
  * The card image-hash database built by tools/carddb/build_db.py, held in memory for brute

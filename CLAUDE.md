@@ -101,9 +101,14 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   only after the add doesn't re-vote (tried: the tiny, intermittent read made voting fragile).
   `Method.printingRank` orders how directly a printing was read, and `RepeatGuard` lets a more
   direct read correct the last add.
-- Image matching runs only where text falls short: picking the printing of a title-only read
-  (`TITLE_AND_IMAGE`, before the artist/year heuristic) and identifying a card with no
-  readable text (`IMAGE`). It can't split printings Scryfall shows with the same scan.
+- Image matching runs where text falls short: picking the printing of a title-only read
+  (`TITLE_AND_IMAGE`, before the artist/year heuristic), identifying a card with no readable
+  text (`IMAGE`), and telling which card the text belongs to when another card is in view
+  (the frame reads two card names, or title and bottom line disagree): `resolve` then keeps
+  only the text inside the outline of the card the picture shows (`VisualHit.outline`; OCR
+  boxes and the photo share coordinates) and resolves that. Two whole cards side by side: the
+  one nearer the middle of the frame. It can't split printings Scryfall shows with the same
+  scan.
 - OpenCV 5 moved `contourArea`, `convexHull`, `arcLength`, `approxPolyDP` and
   `getPerspectiveTransform` from `Imgproc` to `org.opencv.geometry.Geometry`, and
   `approxPolyDP` returns a 1xN row (check `total()`, not `rows()`).

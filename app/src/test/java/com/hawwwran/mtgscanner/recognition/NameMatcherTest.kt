@@ -11,7 +11,7 @@ class NameMatcherTest {
         listOf(
             "Sungrass Prairie", "Glacial Fortress", "Island", "Plains", "Lim-Dûl's Vault",
             "Fire // Ice", "Brazen Borrower // Petty Theft", "Urza's Saga", "Bill Potts",
-            "Squirrel Sovereign", "Who // What // When // Where // Why",
+            "Squirrel Sovereign", "Who // What // When // Where // Why", "Well Done", "Black Lotus",
         ),
     )
 
@@ -155,6 +155,13 @@ class NameMatcherTest {
         // Another card's title above the scanned one, misread.
         val m = matcher.bestMatch(listOf(line("Sungrass Prarie", 50), line("Glacial Fortress", 300)))!!
         assertEquals("Glacial Fortress", m.name)
+    }
+
+    @Test
+    fun `every card name in view is listed`() {
+        // The signed Black Lotus in a stand, with another card standing behind it.
+        val lines = listOf(line("222", 10), line("Well Done", 30), line("Black Lorus", 300), line("Mono Arilact", 330))
+        assertEquals(setOf("Well Done", "Black Lotus"), matcher.names(lines))
     }
 
     @Test

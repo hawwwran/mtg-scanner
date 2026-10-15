@@ -45,7 +45,8 @@ class VisualMatcher(private val index: VisualIndex) {
         val refined = align(rgb, chosen, name)
         // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
         // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
-        index.withTies(refined.hit, refined.hashes)
+        val outline = List(8) { i -> refined.quad.pts[i / 2].let { if (i % 2 == 0) it.x else it.y } }
+        index.withTies(refined.hit, refined.hashes).copy(outline = outline)
     }
 
     private fun hashAt(rgb: Mat, quad: Quad, upsideDown: Boolean): CardHashes {

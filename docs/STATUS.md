@@ -33,19 +33,22 @@ Last updated: 2026-10-15
 
 ## In progress
 
-Next card: the Black Lotus (in a stand, signed). Its earlier scan read the title of a card
-behind it ("Well Done"); picture alone finds the Lotus (`lea/232`, 104 bits). Fix that first
-(see "Two cards in frame"), then ask the user to put it under the camera.
+- **Two cards in frame** (uncommitted, device tests pass): when the frame reads two card names
+  or title and bottom line disagree, `resolve` keeps only the text inside the card the picture
+  shows. The Black Lotus photo with "Well Done" behind it now gives Black Lotus, flagged for a
+  look. Live: Lotus (Beta; app picks Alpha/Beta by convention, same scan), split card (Room,
+  `dsk/342`) and a foil Saga (`dsk/75`) all right by text, and by picture alone too.
+- **Printing switcher** (user request, next): on the scan detail screen, pick another printing
+  of the same card from a list. Needed for same-scan printings (Alpha vs Beta Lotus). The user
+  said Alpha/Beta detection itself isn't needed.
 
 ## Next
 
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand).
-- **Two cards in frame**: the title read can belong to a second card (Black Lotus photo
-  read "Well Done" from a card behind it); prefer the title the picture agrees with.
-- **Split cards** (two halves on one face, titles sideways): user has one to test.
-- Then test with the user's other cards one at a time: Black Lotus in a stand, unsleeved,
-  top-loader / protective box.
+- Then test with the user's other cards one at a time: top-loader, old-frame unsleeved.
+- Scan list cleanup: device test runs add scans of whatever card is under the camera (offer
+  the user to delete those).
 
 ## Later (user decides)
 

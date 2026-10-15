@@ -42,14 +42,27 @@ class NameMatcher(names: Collection<String>) {
      * // When // Where // Why", and beat the title misread as "Bquirrel Bovereign").
      */
     fun bestMatch(lines: List<OcrLine>): NameMatch? {
-        // Neighbours that count as running text have lowercase letters; mana costs ("1G"), title
-        // icons read as a glyph ("O") and the all-caps collector line don't.
-        val wordy = lines.filter { line -> line.box != null && line.text.any { it.isLowerCase() } }
-        val candidates = lines.mapNotNull { line -> titleKey(line)?.let { line to it } }
-            .filterNot { (line, key) -> ' ' !in key && isSplitOffWord(line, wordy) }
+        val candidates = candidates(lines)
         val exactHits = candidates.mapNotNull { (line, key) -> exact[key]?.let { NameMatch(it, 1.0, line) } }
         if (exactHits.isNotEmpty()) return exactHits.reduce { a, b -> if (better(b, a)) b else a }
         return candidates.mapNotNull { (line, key) -> fuzzyMatch(line, key) }.reduceOrNull { a, b -> if (better(b, a)) b else a }
+    }
+
+    /**
+     * Every card name the lines read, exactly or fuzzily, one entry each. More than one means
+     * another card can be in view (one behind or beside the scanned card). Runs the fuzzy pass on
+     * every line, so it's for resolving an accepted card, not per frame.
+     */
+    fun names(lines: List<OcrLine>): Set<String> =
+        candidates(lines).mapNotNullTo(LinkedHashSet()) { (line, key) -> exact[key] ?: fuzzyMatch(line, key)?.name }
+
+    /** Lines that could be a title, with their normalised text. */
+    private fun candidates(lines: List<OcrLine>): List<Pair<OcrLine, String>> {
+        // Neighbours that count as running text have lowercase letters; mana costs ("1G"), title
+        // icons read as a glyph ("O") and the all-caps collector line don't.
+        val wordy = lines.filter { line -> line.box != null && line.text.any { it.isLowerCase() } }
+        return lines.mapNotNull { line -> titleKey(line)?.let { line to it } }
+            .filterNot { (line, key) -> ' ' !in key && isSplitOffWord(line, wordy) }
     }
 
     /**

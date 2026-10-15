@@ -79,6 +79,7 @@ class DetailsPool(private val capacity: Int = 30) {
 
     @Synchronized
     fun add(reading: FrameReading, presenceEpoch: Int) {
+        if (presenceEpoch < epoch) return
         sync(presenceEpoch)
         val title = reading.name?.name ?: return
         if (reading.details.isEmpty) return
@@ -89,6 +90,9 @@ class DetailsPool(private val capacity: Int = 30) {
     /** The most frequent artist, year and number read alongside [title] in this presence epoch. */
     @Synchronized
     fun hintsFor(title: String, presenceEpoch: Int): PrintedDetails {
+        // A resolution that started before the card left asks for its old epoch: nothing pooled
+        // now is about that card, and the current card's pool must survive the question.
+        if (presenceEpoch < epoch) return PrintedDetails(null, null)
         sync(presenceEpoch)
         val seen = recent.filter { it.first == title }.map { it.second }
         return PrintedDetails(
@@ -99,7 +103,7 @@ class DetailsPool(private val capacity: Int = 30) {
     }
 
     private fun sync(presenceEpoch: Int) {
-        if (presenceEpoch != epoch) {
+        if (presenceEpoch > epoch) {
             recent.clear()
             epoch = presenceEpoch
         }

@@ -1,6 +1,7 @@
 package com.hawwwran.mtgscanner.vision
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +64,20 @@ class VisualIndexTest {
         val hit = index.withTies(index.search(hashes[5], name = index.nameAt(5))!!, hashes[5])
         // Random 512-bit hashes are ~256 bits apart: nothing else is within TIE_SLACK.
         assertEquals(listOf("id5"), hit.ties)
+    }
+
+    @Test
+    fun `a hit's outline tells what lies on the matched card`() {
+        // A card tilted a little: TL, TR, BR, BL.
+        val hit = VisualHit("id", "Card", "set", "1", 80, 50, outline = listOf(110.0, 100.0, 400.0, 120.0, 380.0, 520.0, 90.0, 500.0))
+        assertTrue(hit.covers(240.0, 150.0)) // its title bar
+        // Its set line just outside a crop slightly inside the card (bottom edge ~510 here;
+        // the slack is 5 % of the ~400 px side across it, ~20 px), but not a line well below.
+        assertTrue(hit.covers(240.0, 520.0))
+        assertFalse(hit.covers(240.0, 540.0))
+        assertFalse(hit.covers(240.0, 60.0)) // a title above it, on a card behind
+        assertFalse(hit.covers(450.0, 300.0))
+        assertTrue(hit.copy(outline = null).covers(0.0, 0.0))
     }
 
     @Test

@@ -148,11 +148,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onAccepted(reading: FrameReading, obs: Observation, frame: Bitmap) {
         val epoch = voter.presenceEpoch
+        // Read now, on the analyzer thread: once this card has left, the pool is the next one's.
+        val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
         viewModelScope.launch {
             // A failed card stays accepted in the voter, so it isn't retried every frame while
             // in view; taking it out of view and back retries.
             try {
-                val hints = obs.name?.let { detailsPool.hintsFor(it, epoch) }
                 when (val result = recognizer.resolve(reading, hints, frame)) {
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
                     is Resolution.Found -> {
