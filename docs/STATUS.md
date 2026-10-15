@@ -37,7 +37,7 @@ Last updated: 2026-10-15
 - Printing switcher + emblems/tokens (`6748382`): "Change printing" on the detail screen (same-scan
   printings like Alpha/Beta); "E"/"T" bottom lines resolve in Scryfall's token set, an
   "Emblem" type line looks up "<planeswalker> Emblem".
-- Foil (user: "do 1 + 3", `1556589`): a scan is foil when its bottom line shows the star between
+- Foil (user: "do 1 + 3", `d8ac43e`): a scan is foil when its bottom line shows the star between
   set and language ("DSK ★ EN", 2015-on frames) in any frame of the card, read together with
   its number (a set alone could be a neighbouring card's), or the printing exists only in foil
   (etched-only printings are etched); the detail screen has a finish picker (non-foil / foil /
@@ -45,7 +45,7 @@ Last updated: 2026-10-15
   corrected printing re-decides. Prices everywhere (list, total, detail, scanner banner) follow
   the owned finish. Scan DB version 2 (the phone's development DB was wiped for it). Visual
   foil detection deliberately left out (lighting makes it unreliable).
-- Title + set without the number (`1556589`): the picture chooses among the set's printings of the
+- Title + set without the number (`d8ac43e`): the picture chooses among the set's printings of the
   title (showcase, borderless; Elrond `ltr/307` was Scryfall's default `ltr/49`); also when the
   number read named another card and the title won.
 
