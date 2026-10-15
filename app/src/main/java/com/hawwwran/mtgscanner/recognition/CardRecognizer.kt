@@ -161,12 +161,13 @@ class CardRecognizer(
                 val byImage = imageMatch(photo, default, details, printings)
                 val byNumber = details.collectorNumber?.let { printings.await()?.takeIf { it.complete } }
                     ?.let { PrintingChooser.byNumber(it.cards, details) }
-                // Disagreeing, one of them is wrong: a misread digit lands on another real printing
-                // more easily than a crop clearly closer to one scan than to all the others does.
-                // A printing without a scan in the database can't win on the picture at all.
-                val pictureCanOverrule = byImage != null && byImage.decisive && byNumber != null &&
-                    byNumber.id !in byImage.tied && visual.index.value?.hasPrinting(default.name, byNumber.id) == true
-                if (byNumber != null && !pictureCanOverrule) {
+                // A number read off the card beats a picture's similarity. A picture "decisive"
+                // enough to overrule it was tried: aligning the crop toward one printing inflates
+                // its lead, so no margin measured that way was trustworthy.
+                if (byNumber != null) {
+                    if (byImage != null && byNumber.id !in byImage.tied) {
+                        Log.d(TAG, "Number says ${byNumber.set}/${byNumber.collectorNumber}, picture ${byImage.card.set}/${byImage.card.collectorNumber}")
+                    }
                     return@coroutineScope Resolution.Found(byNumber, Method.TITLE_AND_NUMBER, nameAgrees = true)
                 }
                 byImage?.let { return@coroutineScope Resolution.Found(it.card, Method.TITLE_AND_IMAGE, nameAgrees = true) }
@@ -181,11 +182,8 @@ class CardRecognizer(
             }
         }
 
-    /**
-     * [tied]: ids of the printings the picture couldn't tell from [card] (same-art reprints).
-     * [decisive]: the picture beat every other scan of the card clearly.
-     */
-    private class ImageChoice(val card: ScryfallCard, val tied: Set<String>, val decisive: Boolean)
+    /** [tied]: ids of the printings the picture couldn't tell from [card] (same-art reprints). */
+    private class ImageChoice(val card: ScryfallCard, val tied: Set<String>)
 
     /**
      * The card the picture shows, if the image database is present and the match is
@@ -204,15 +202,14 @@ class CardRecognizer(
             if (!VisualMatcher.isConfident(hit, name)) return null
             val card = if (hit.scryfallId == title?.id) title else scryfall.cardById(hit.scryfallId) ?: return null
             val tied = hit.ties.toSet()
-            val decisive = (hit.printingMargin ?: 0) >= VisualMatcher.MIN_PRINTING_MARGIN
-            if (tied.size <= 1) return ImageChoice(card, tied, decisive)
+            if (tied.size <= 1) return ImageChoice(card, tied)
             // Same-art reprints tie on the picture; the printed small print and the usual
             // preferences (regular set over promo, oldest first) choose among them.
             val all = if (printings != null) printings.await() else fetchPrintings(card)
             val candidates = all?.cards.orEmpty().filter { it.id in tied }
             // Unreadable or misread small print: still the usual preference.
             val chosen = PrintingChooser.choose(candidates, details) ?: candidates.preferredPrinting()
-            ImageChoice(chosen ?: card, tied, decisive)
+            ImageChoice(chosen ?: card, tied)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

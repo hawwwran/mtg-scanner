@@ -19,36 +19,26 @@ Last updated: 2026-10-15
   over promo / oldest.
 - Device tests on the full database (2026-10-15): photo recognition all pass, image-only
   13/19 right card and none wrong.
+- Collector number by the copyright (`4ab09dd`): retro and 2003-2014 frames print it after
+  the copyright; a number only one printing carries decides (`TITLE_AND_NUMBER`) unless the
+  artist/year read contradicts it, and a picture never overrules it. Online-only (MTGO/Arena)
+  cards and printings are never an answer.
+- Card detection rewrite (2026-10-15, design in `docs/plans/card-detection.md`): line source
+  (LSD segments into card-shaped quads) next to the contours, GrabCut fallback, then crop
+  alignment against the matched card's printings. Picture-only acceptance needs a 40-bit lead
+  (no-card images reach 28 at most). Title matching dismisses single words split off running
+  text. Device: VisualMatchTest 17/21 right and 0 wrong (misses: 3 partial cards, 1
+  sleeve-skewed crop that its title read covers), PhotoRecognitionTest all pass, including the
+  live squirrel frames (one recognised by picture alone with no title read).
 
-## In progress (uncommitted, 2026-10-15)
+## In progress
 
-Card under the camera: Squirrel Sovereign, retro frame `mh2/415`, sleeved. Live scans saved
-the regular printing `mh2/175`.
-
-1. **Number by the copyright** (`TITLE_AND_NUMBER`): retro and 2003-2014 frames print the
-   collector number after the copyright ("Wizards of the Coast 415", "... Inc. 123/249").
-   A number that only one printing carries decides, unless an artist another printing has, a
-   year that doesn't fit, or a decisive picture match contradicts it. The number is the
-   majority over the frames read before the card was added; one read after the add doesn't
-   change it (a re-vote on it was tried and removed: too fragile). Device test: all 4 squirrel
-   scans give `mh2/415`. Shown as an exact printing; only a set + number read (bottom line)
-   ranks higher.
-2. **Online-only cards ignored everywhere** (user requirement): name catalog drops the 885
-   cards never printed on paper, set list drops digital sets, `ScryfallClient` never returns a
-   digital printing (Scryfall's default Black Lotus is MTGO's Vintage Masters; a paper one
-   comes back). The image DB was already paper-only. JVM tests with a faked Scryfall.
-3. Four code-review rounds done on 1 and 2; a final check of the last fixes, then commit.
+Next card: the Black Lotus (in a stand, signed). Its earlier scan read the title of a card
+behind it ("Well Done"); picture alone finds the Lotus (`lea/232`, 104 bits). Fix that first
+(see "Two cards in frame"), then ask the user to put it under the camera.
 
 ## Next
 
-- **Card detection rewrite** (image matching is the most important part for real use),
-  prepared in `temp/detection-wip/` (design: `card-detection.md` there, goes to
-  `docs/plans/`): a line source (LSD segments assembled into card-shaped quads) next to the
-  contours, GrabCut as fallback, then crop alignment against the matched card's printings
-  (the user's idea). Python eval on the full DB: all 19 whole-card photos right (incl. the
-  live squirrel frames and the Black Lotus in a stand, which got nothing before), no false
-  accepts among 33 no-card images (closest margin 18 vs threshold 25: less headroom than
-  before). To do: copy into `tools/carddb/`, port to Kotlin (drafts ready), device test.
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand).
 - **Two cards in frame**: the title read can belong to a second card (Black Lotus photo

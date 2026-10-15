@@ -11,10 +11,16 @@ import org.opencv.core.Rect
 import org.opencv.core.Size
 import org.opencv.geometry.Geometry
 import org.opencv.imgproc.Imgproc
+import org.opencv.imgproc.LineSegmentDetector
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** Four corners TL, TR, BR, BL of a portrait card, in image pixels. */
 class Quad(val pts: Array<Point>) {
@@ -22,7 +28,7 @@ class Quad(val pts: Array<Point>) {
 }
 
 /**
- * Port of tools/carddb/detect_card.py (see its docstring for why there are two sources and
+ * Port of tools/carddb/detect_card.py (see its docstring for why there are three sources and
  * why several candidates come back). Input is RGB.
  */
 object CardDetector {
@@ -32,30 +38,53 @@ object CardDetector {
     private const val ASPECT_MAX = 0.80
     private const val GRABCUT_SIDE = 400
     private const val GRABCUT_MARGIN = 0.06
-    private const val MAX_CANDIDATES = 6
     private val FRAME_PRESETS = listOf(doubleArrayOf(0.08, 0.04, 0.08, 0.06))
     private val SLEEVE_INSETS = listOf(0.0, 0.035)
     private const val GRABCUT_SEED = 12345
     private const val GRABCUT_ITERATIONS = 12 // see detect_card.py: 4 swung with the seed
 
-    /** Fast source: closed outlines and their inner-frame expansions, full-res coords. */
-    fun contourCandidates(rgb: Mat): List<Quad> = matScope {
+    // Line source.
+
+    private const val LSD_MIN_SEGMENT = 0.025
+    private val MERGE_ANGLE = Math.toRadians(2.0)
+    private const val MERGE_DISTANCE = 4.0
+    private const val MIN_LINE_SUPPORT = 0.06
+    private const val MAX_LINES = 40
+    private val PARALLEL = Math.toRadians(8.0)
+    private val PERPENDICULAR = Math.toRadians(15.0)
+    private const val MIN_CARD_SIDE = 0.12
+    private const val PAIR_ASPECT_SLACK = 0.05
+    private const val MIN_SIDE_COVER = 0.3
+    private const val MIN_MEAN_COVER = 0.5
+    private const val LINE_QUADS_BY_AREA = 4
+    private const val LINE_QUADS_BY_COVER = 4
+
+    /**
+     * One detector for the process: each holds image-sized native buffers until destroyed,
+     * which a detector per call would leave to the GC (see MatScope). Not thread-safe.
+     */
+    private val lsd: LineSegmentDetector by lazy { Imgproc.createLineSegmentDetector() }
+
+    /** Fast sources: closed outlines with their inner-frame expansions, then line quads; full-res coords. */
+    fun fastCandidates(rgb: Mat): List<Quad> = matScope {
         val (small, scale) = scaled(rgb, DETECT_SIDE)
         small.tracked()
         val gray = Mat().tracked()
         Imgproc.cvtColor(small, gray, Imgproc.COLOR_RGB2GRAY)
-        Imgproc.GaussianBlur(gray, gray, Size(5.0, 5.0), 0.0)
+        val blurred = Mat().tracked()
+        Imgproc.GaussianBlur(gray, blurred, Size(5.0, 5.0), 0.0)
         val edges = Mat().tracked()
-        val median = median(gray)
-        Imgproc.Canny(gray, edges, 0.66 * median, 1.33 * median)
+        val median = median(blurred)
+        Imgproc.Canny(blurred, edges, 0.66 * median, 1.33 * median)
 
         val quads = mutableListOf<Quad>()
         for (q in contourQuads(edges).take(2)) {
             quads += q
             FRAME_PRESETS.forEach { p -> quads += expand(q, p[0], p[1], p[2], p[3]) }
         }
+        quads += lineQuads(gray)
         val tolerance = 0.01 * hypot(small.rows().toDouble(), small.cols().toDouble())
-        dedupe(quads, tolerance).take(MAX_CANDIDATES).map { it.scaled(1 / scale) }
+        dedupe(quads, tolerance).map { it.scaled(1 / scale) }
     }
 
     /** Slow source: the foreground outline and its sleeve insets, full-res coords. */
@@ -172,7 +201,7 @@ object CardDetector {
             val approx = MatOfPoint2f().tracked()
             Geometry.approxPolyDP(hull, approx, eps * perimeter, true)
             // total(), not rows(): OpenCV 5 returns the polygon as a 1xN row.
-            if (approx.total() == 4L) return@matScope order(approx.toArray())
+            if (approx.total() == 4L) return@matScope cyclicOrder(approx.toArray().toList())
         }
         null
     }
@@ -195,7 +224,7 @@ object CardDetector {
                 val rx = p.x - a.x
                 val ry = p.y - a.y
                 val t = rx * ux + ry * uy
-                val off = kotlin.math.abs(-rx * uy + ry * ux)
+                val off = abs(-rx * uy + ry * ux)
                 t > 0.15 * length && t < 0.85 * length && off < 0.04 * length
             }
             if (near.size < 10) return@matScope q
@@ -208,21 +237,11 @@ object CardDetector {
             val (vx1, vy1, x1, y1) = lines[(i + 3) % 4]
             val (vx2, vy2, x2, y2) = lines[i]
             val det = vx1 * -vy2 + vx2 * vy1
-            if (kotlin.math.abs(det) < 1e-6) return@matScope q
+            if (abs(det) < 1e-6) return@matScope q
             val t = ((x2 - x1) * -vy2 + vx2 * (y2 - y1)) / det
             Point(x1 + t * vx1, y1 + t * vy1)
         }
-        order(corners)
-    }
-
-    private fun order(pts: Array<Point>): Quad {
-        val tl = pts.minBy { it.x + it.y }
-        val br = pts.maxBy { it.x + it.y }
-        val tr = pts.minBy { it.y - it.x }
-        val bl = pts.maxBy { it.y - it.x }
-        val q = arrayOf(tl, tr, br, bl)
-        // Lying sideways: rotate the corner order a quarter turn so short sides are top/bottom.
-        return if (dist(q[0], q[1]) > dist(q[0], q[3])) Quad(arrayOf(q[3], q[0], q[1], q[2])) else Quad(q)
+        cyclicOrder(corners.toList())
     }
 
     private fun aspect(q: Quad): Double {
@@ -232,16 +251,150 @@ object CardDetector {
         return min(w, h) / max(w, h)
     }
 
-    private fun area(q: Quad): Double = matScope { Geometry.contourArea(MatOfPoint2f(*q.pts).tracked()) }
+    private fun area(q: Quad): Double = abs(signedArea(q.pts))
 
     private fun dedupe(quads: List<Quad>, tolerance: Double): List<Quad> {
         val kept = mutableListOf<Quad>()
         for (q in quads) {
-            val dup = kept.any { k -> (0 until 4).all { i -> maxOf(kotlin.math.abs(q.pts[i].x - k.pts[i].x), kotlin.math.abs(q.pts[i].y - k.pts[i].y)) <= tolerance } }
+            val dup = kept.any { k -> (0 until 4).all { i -> maxOf(abs(q.pts[i].x - k.pts[i].x), abs(q.pts[i].y - k.pts[i].y)) <= tolerance } }
             if (!dup) kept += q
         }
         return kept
     }
 
     private fun dist(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+
+    /** Segments sharing one infinite line; see detect_card.py `_Line`. */
+    private class Line(val theta: Double) {
+        var rho = 0.0
+        val spans = mutableListOf<DoubleArray>()
+        var support = 0.0
+        private val c = cos(theta)
+        private val s = sin(theta)
+        fun along(x: Double, y: Double) = x * c + y * s
+        fun across(x: Double, y: Double) = -x * s + y * c
+
+        /** The point halfway along the segments' overall extent (spans sorted by [mergedLines]). */
+        fun middle(): Point {
+            val t = (spans.first()[0] + spans.maxOf { it[1] }) / 2
+            return Point(t * c - rho * s, t * s + rho * c)
+        }
+    }
+
+    private fun angleBetween(a: Double, b: Double): Double {
+        val d = abs(a - b) % PI
+        return min(d, PI - d)
+    }
+
+    private fun mergedLines(gray: Mat): List<Line> = matScope {
+        val longSide = max(gray.rows(), gray.cols())
+        val found = Mat().tracked()
+        synchronized(lsd) { lsd.detect(gray, found) }
+        val raw = FloatArray((found.total() * 4).toInt()).also { if (it.isNotEmpty()) found.get(0, 0, it) }
+        val segs = (raw.indices step 4).map { i -> DoubleArray(4) { raw[i + it].toDouble() } }
+            .sortedByDescending { hypot(it[2] - it[0], it[3] - it[1]) }
+        val lines = mutableListOf<Line>()
+        for ((x1, y1, x2, y2) in segs) {
+            val length = hypot(x2 - x1, y2 - y1)
+            if (length < LSD_MIN_SEGMENT * longSide) break // sorted: the rest are shorter
+            val theta = atan2(y2 - y1, x2 - x1).mod(PI)
+            val mx = (x1 + x2) / 2
+            val my = (y1 + y2) / 2
+            val home = lines.firstOrNull { angleBetween(theta, it.theta) < MERGE_ANGLE && abs(it.across(mx, my) - it.rho) < MERGE_DISTANCE }
+                ?: Line(theta).also { it.rho = it.across(mx, my); lines += it }
+            val a = home.along(x1, y1)
+            val b = home.along(x2, y2)
+            home.spans += doubleArrayOf(min(a, b), max(a, b))
+            home.support += length
+        }
+        lines.filter { it.support >= MIN_LINE_SUPPORT * longSide }.sortedByDescending { it.support }.take(MAX_LINES)
+            .onEach { line -> line.spans.sortWith(compareBy({ it[0] }, { it[1] })) }
+    }
+
+    /** Between near-parallel lines where they are: sides converging in perspective are closer at one end. */
+    private fun separation(a: Line, b: Line): Double {
+        val ma = a.middle()
+        val mb = b.middle()
+        return (abs(a.across(mb.x, mb.y) - a.rho) + abs(b.across(ma.x, ma.y) - b.rho)) / 2
+    }
+
+    private fun intersection(a: Line, b: Line): Point? {
+        val a11 = -sin(a.theta)
+        val a12 = cos(a.theta)
+        val b11 = -sin(b.theta)
+        val b12 = cos(b.theta)
+        val det = a11 * b12 - a12 * b11
+        if (abs(det) < 1e-9) return null
+        return Point((a.rho * b12 - a12 * b.rho) / det, (a11 * b.rho - a.rho * b11) / det)
+    }
+
+    private fun cover(line: Line, p: Point, q: Point): Double {
+        val t0 = min(line.along(p.x, p.y), line.along(q.x, q.y))
+        val t1 = max(line.along(p.x, p.y), line.along(q.x, q.y))
+        if (t1 - t0 < 1) return 0.0
+        var covered = 0.0
+        var end = Double.NEGATIVE_INFINITY
+        for ((s0, s1) in line.spans) {
+            val a = maxOf(s0, t0, end)
+            val b = min(s1, t1)
+            if (b > a) {
+                covered += b - a
+                end = b
+            }
+        }
+        return covered / (t1 - t0)
+    }
+
+    private fun lineQuads(gray: Mat): List<Quad> {
+        val h = gray.rows()
+        val w = gray.cols()
+        val longSide = max(h, w).toDouble()
+        val lines = mergedLines(gray)
+        val pairs = buildList {
+            for (i in lines.indices) for (j in i + 1 until lines.size) {
+                val a = lines[i]
+                val b = lines[j]
+                if (angleBetween(a.theta, b.theta) < PARALLEL) {
+                    val sep = separation(a, b)
+                    if (sep >= MIN_CARD_SIDE * longSide) add(Triple(a, b, sep))
+                }
+            }
+        }
+        val slack = 0.02 * longSide
+        val found = mutableListOf<Triple<Double, Double, Quad>>() // area, mean cover, quad
+        for (i in pairs.indices) for (j in i + 1 until pairs.size) {
+            val (a, b, s1) = pairs[i]
+            val (c, d, s2) = pairs[j]
+            if (abs(angleBetween(a.theta, c.theta) - PI / 2) > PERPENDICULAR) continue
+            if (min(s1, s2) / max(s1, s2) !in (ASPECT_MIN - PAIR_ASPECT_SLACK)..(ASPECT_MAX + PAIR_ASPECT_SLACK)) continue
+            val corners = listOf(intersection(a, c), intersection(c, b), intersection(b, d), intersection(d, a))
+            if (corners.any { it == null }) continue
+            val p = corners.map { it!! }
+            if (p.any { it.x < -slack || it.x > w + slack || it.y < -slack || it.y > h + slack }) continue
+            val covers = doubleArrayOf(cover(c, p[0], p[1]), cover(b, p[1], p[2]), cover(d, p[2], p[3]), cover(a, p[3], p[0]))
+            if (covers.min() < MIN_SIDE_COVER || covers.average() < MIN_MEAN_COVER) continue
+            val q = cyclicOrder(p)
+            if (aspect(q) in ASPECT_MIN..ASPECT_MAX) found += Triple(abs(signedArea(q.pts)), covers.average(), q)
+        }
+        val tolerance = 0.01 * hypot(h.toDouble(), w.toDouble())
+        val byArea = dedupe(found.sortedByDescending { it.first }.map { it.third }, tolerance).take(LINE_QUADS_BY_AREA)
+        val byCover = dedupe(found.sortedByDescending { it.second }.map { it.third }, tolerance).take(LINE_QUADS_BY_COVER)
+        return dedupe(byArea + byCover, tolerance)
+    }
+
+    /**
+     * TL, TR, BR, BL of a portrait card from corners already in cyclic order (either direction),
+     * as every source produces them; see detect_card.py `_cyclic_order`.
+     */
+    private fun cyclicOrder(corners: List<Point>): Quad {
+        var p = if (signedArea(corners.toTypedArray()) < 0) corners.reversed() else corners
+        val start = p.indices.minBy { p[it].x + p[it].y }
+        p = p.drop(start) + p.take(start)
+        // Lying sideways: rotate the corner order a quarter turn so short sides are top/bottom.
+        if (dist(p[0], p[1]) > dist(p[0], p[3])) p = listOf(p[3], p[0], p[1], p[2])
+        return Quad(p.toTypedArray())
+    }
+
+    private fun signedArea(p: Array<Point>): Double =
+        (0 until 4).sumOf { i -> p[i].x * p[(i + 1) % 4].y - p[(i + 1) % 4].x * p[i].y } / 2
 }

@@ -1,14 +1,19 @@
 """Card outline candidates in a photo; reference implementation of CardDetector.kt.
 
-Two sources, because neither works on every background:
+Three sources, because none works on every photo:
 - Closed contours: convex four-corner contours with a card's aspect. Fast and exact on
   plain backgrounds, but a dark sleeve often hides the card's black border, so the closed
   outline found is the card's inner frame; each one is also tried expanded by the measured
   inner-frame-to-card-edge offsets (FRAME_PRESETS).
+- Lines: straight segments (LSD) merged into lines and assembled into card-shaped quads.
+  Survives gaps in the outline that leave no closed contour: glare on a sleeve, an object
+  touching the card. Ranked by size, since the sleeve, the card edge and its inner frame are
+  the largest well-drawn rectangles and boxes inside the card (art, text) smaller ones.
 - GrabCut: OpenCV's foreground segmentation seeded with "the card is roughly in the
   middle". Survives cluttered backgrounds (wood grain cuts every edge-based outline into
   pieces) but includes the sleeve, so it is also tried shrunk (SLEEVE_INSETS). Slower:
-  a few hundred ms, so callers use it when the fast source found no good match.
+  a few hundred ms, so callers use it when the fast sources (contours + lines) found no
+  good match.
 
 Several candidates come back; the caller hashes each and keeps the best database match,
 so this only has to make sure a good outline is among them.
@@ -30,7 +35,6 @@ GRABCUT_SEED = 12345         # GrabCut's k-means init draws from OpenCV's RNG
 # 12, not the usual 4-5: with few iterations the result swung with the seed (134-197 bits
 # against the right card on the same photo); 12 converged on all test photos.
 GRABCUT_ITERATIONS = 12
-MAX_CANDIDATES = 6
 
 # Card edge relative to a detected inner frame: (left, top, right, bottom) as a fraction of
 # the inner quad's width/height. Measured on the M15-frame test photos (tools/carddb README).
@@ -38,15 +42,43 @@ FRAME_PRESETS = [(0.08, 0.04, 0.08, 0.06)]
 # Card edge inside a GrabCut outline that includes the sleeve, as a fraction per side.
 SLEEVE_INSETS = [0.0, 0.035]
 
+# Line source: straight segments (LSD) merged into lines, near-parallel pairs of lines
+# combined into card-shaped quads. Unlike closed contours it survives gaps in the outline
+# (glare on a sleeve, an object touching the card).
+LSD_MIN_SEGMENT = 0.025      # of the long side
+MERGE_ANGLE = math.radians(2.0)
+MERGE_DISTANCE = 4.0         # px at DETECT_SIDE
+MIN_LINE_SUPPORT = 0.06      # summed segment length, of the long side
+MAX_LINES = 40
+PARALLEL = math.radians(8)
+PERPENDICULAR = math.radians(15)
+MIN_CARD_SIDE = 0.12         # of the long side
+# Line separations measured at the lines' middles only approximate a tilted card's aspect;
+# the corners are checked exactly afterwards.
+PAIR_ASPECT_SLACK = 0.05
+MIN_SIDE_COVER = 0.3         # each side's share covered by segments
+MIN_MEAN_COVER = 0.5
+# The largest quads (sleeve, card edge, inner frame) plus the best-drawn ones, so a grid of
+# card slots (a binder page) whose blocks have a card's aspect can't crowd out the card.
+LINE_QUADS_BY_AREA = 4
+LINE_QUADS_BY_COVER = 4
 
-def _order(pts: np.ndarray) -> np.ndarray:
-    """TL, TR, BR, BL of a portrait card: the short sides become top and bottom."""
-    pts = pts.reshape(4, 2).astype(np.float32)
-    s, d = pts.sum(1), pts[:, 1] - pts[:, 0]
-    q = np.array([pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]], np.float32)
-    if np.linalg.norm(q[1] - q[0]) > np.linalg.norm(q[3] - q[0]):  # lying sideways
-        q = q[[3, 0, 1, 2]]
-    return q
+
+def _cyclic_order(corners) -> np.ndarray:
+    """TL, TR, BR, BL of a portrait card from corners already in cyclic order (either
+    direction), as every source produces them. Picking corners by coordinate extremes
+    instead can take one corner twice for a card near 45°. float64, like CardDetector.kt."""
+    p = np.asarray(corners, np.float64).reshape(4, 2)
+    if _signed_area(p) < 0:  # counter-clockwise on screen (y down)
+        p = p[::-1]
+    p = np.roll(p, -int(np.argmin(p[:, 0] + p[:, 1])), axis=0)
+    if np.linalg.norm(p[1] - p[0]) > np.linalg.norm(p[3] - p[0]):  # lying sideways
+        p = p[[3, 0, 1, 2]]
+    return p
+
+
+def _signed_area(p: np.ndarray) -> float:
+    return sum(p[i, 0] * p[(i + 1) % 4, 1] - p[(i + 1) % 4, 0] * p[i, 1] for i in range(4)) / 2
 
 
 def _aspect(q: np.ndarray) -> float:
@@ -78,7 +110,7 @@ def _contour_quads(edges: np.ndarray) -> list[np.ndarray]:
             continue
         q = _approx_quad(c)
         if q is not None and CARD_ASPECT[0] <= _aspect(q) <= CARD_ASPECT[1]:
-            found.append((cv2.contourArea(q), q))
+            found.append((abs(_signed_area(q)), q))
     found.sort(key=lambda t: -t[0])
     return [q for _, q in found]
 
@@ -97,7 +129,7 @@ def _approx_quad(contour: np.ndarray) -> np.ndarray | None:
     for eps in (0.02, 0.03, 0.04, 0.06):  # rounded corners and bumps need a looser fit
         approx = cv2.approxPolyDP(hull, eps * perimeter, True)
         if len(approx) == 4:
-            return _order(approx)
+            return _cyclic_order(approx)
     return None
 
 
@@ -133,7 +165,130 @@ def _fit_sides(outline: np.ndarray, q: np.ndarray) -> np.ndarray:
             return q
         t = ((x2 - x1) * -vy2 - -vx2 * (y2 - y1)) / det
         corners.append([x1 + t * vx1, y1 + t * vy1])
-    return _order(np.array(corners, np.float32))
+    return _cyclic_order(corners)
+
+
+class _Line:
+    """Segments sharing one infinite line: direction angle theta in [0, pi) and offset rho
+    along the normal (-sin, cos); `spans` are the segments' extents along the direction."""
+
+    def __init__(self, theta: float, rho: float):
+        self.theta, self.rho = theta, rho
+        self.spans: list[tuple[float, float]] = []
+        self.support = 0.0
+
+    def along(self, x: float, y: float) -> float:
+        return x * math.cos(self.theta) + y * math.sin(self.theta)
+
+    def across(self, x: float, y: float) -> float:
+        return -x * math.sin(self.theta) + y * math.cos(self.theta)
+
+    def middle(self) -> tuple[float, float]:
+        """The point halfway along the segments' overall extent."""
+        t = (self.spans[0][0] + max(s1 for _, s1 in self.spans)) / 2
+        c, s = math.cos(self.theta), math.sin(self.theta)
+        return t * c - self.rho * s, t * s + self.rho * c
+
+
+def _angle_between(a: float, b: float) -> float:
+    d = abs(a - b) % math.pi
+    return min(d, math.pi - d)
+
+
+def _merged_lines(gray: np.ndarray) -> list[_Line]:
+    long_side = max(gray.shape)
+    found = cv2.createLineSegmentDetector().detect(gray)[0]
+    segs = [] if found is None else [tuple(map(float, s)) for s in found.reshape(-1, 4)]
+    segs.sort(key=lambda s: -math.hypot(s[2] - s[0], s[3] - s[1]))
+    lines: list[_Line] = []
+    for x1, y1, x2, y2 in segs:
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length < LSD_MIN_SEGMENT * long_side:
+            break  # sorted: the rest are shorter
+        theta = math.atan2(y2 - y1, x2 - x1) % math.pi
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+        home = next((ln for ln in lines if _angle_between(theta, ln.theta) < MERGE_ANGLE
+                     and abs(ln.across(mx, my) - ln.rho) < MERGE_DISTANCE), None)
+        if home is None:
+            home = _Line(theta, 0.0)
+            home.rho = home.across(mx, my)
+            lines.append(home)
+        a, b = home.along(x1, y1), home.along(x2, y2)
+        home.spans.append((min(a, b), max(a, b)))
+        home.support += length
+    lines = [ln for ln in lines if ln.support >= MIN_LINE_SUPPORT * long_side]
+    lines.sort(key=lambda ln: -ln.support)
+    lines = lines[:MAX_LINES]
+    for ln in lines:
+        ln.spans.sort()
+    return lines
+
+
+def _separation(a: _Line, b: _Line) -> float:
+    """Distance between two near-parallel lines where they are, not at the image origin:
+    sides converging in perspective are closer at one end."""
+    return (abs(a.across(*b.middle()) - a.rho) + abs(b.across(*a.middle()) - b.rho)) / 2
+
+
+def _intersection(a: _Line, b: _Line) -> tuple[float, float] | None:
+    # Solve across_a(p) = rho_a, across_b(p) = rho_b.
+    a11, a12 = -math.sin(a.theta), math.cos(a.theta)
+    b11, b12 = -math.sin(b.theta), math.cos(b.theta)
+    det = a11 * b12 - a12 * b11
+    if abs(det) < 1e-9:
+        return None
+    return (a.rho * b12 - a12 * b.rho) / det, (a11 * b.rho - a.rho * b11) / det
+
+
+def _cover(line: _Line, p: tuple[float, float], q: tuple[float, float]) -> float:
+    """Share of the side p-q (lying on `line`) that the line's segments cover."""
+    t0, t1 = sorted((line.along(*p), line.along(*q)))
+    if t1 - t0 < 1:
+        return 0.0
+    covered, end = 0.0, -math.inf
+    for s0, s1 in line.spans:  # sorted by _merged_lines
+        a, b = max(s0, t0, end), min(s1, t1)
+        if b > a:
+            covered += b - a
+            end = b
+    return covered / (t1 - t0)
+
+
+def _line_quads(gray: np.ndarray) -> list[np.ndarray]:
+    """Card-shaped quads whose four sides are well covered by segments: the largest (the
+    sleeve, card edge and inner frame are the largest such rectangles, boxes inside the card
+    such as art and text box smaller ones) and the best-drawn."""
+    h, w = gray.shape
+    long_side = max(h, w)
+    lines = _merged_lines(gray)
+    pairs = [(a, b, _separation(a, b)) for i, a in enumerate(lines) for b in lines[i + 1:]
+             if _angle_between(a.theta, b.theta) < PARALLEL]
+    pairs = [p for p in pairs if p[2] >= MIN_CARD_SIDE * long_side]
+    found = []
+    for i, (a, b, s1) in enumerate(pairs):
+        for c, d, s2 in pairs[i + 1:]:
+            if abs(_angle_between(a.theta, c.theta) - math.pi / 2) > PERPENDICULAR:
+                continue
+            ratio = min(s1, s2) / max(s1, s2)
+            if not CARD_ASPECT[0] - PAIR_ASPECT_SLACK <= ratio <= CARD_ASPECT[1] + PAIR_ASPECT_SLACK:
+                continue
+            corners = [_intersection(a, c), _intersection(c, b), _intersection(b, d), _intersection(d, a)]
+            if any(p is None for p in corners):
+                continue
+            slack = 0.02 * long_side
+            if any(not (-slack <= x <= w + slack and -slack <= y <= h + slack) for x, y in corners):
+                continue
+            covers = [_cover(c, corners[0], corners[1]), _cover(b, corners[1], corners[2]),
+                      _cover(d, corners[2], corners[3]), _cover(a, corners[3], corners[0])]
+            if min(covers) < MIN_SIDE_COVER or sum(covers) / 4 < MIN_MEAN_COVER:
+                continue
+            q = _cyclic_order(corners)
+            if CARD_ASPECT[0] <= _aspect(q) <= CARD_ASPECT[1]:
+                found.append((abs(_signed_area(q)), sum(covers) / 4, q))
+    tolerance = 0.01 * math.hypot(h, w)
+    by_area = _dedupe([q for _, _, q in sorted(found, key=lambda t: -t[0])], tolerance)[:LINE_QUADS_BY_AREA]
+    by_cover = _dedupe([q for _, _, q in sorted(found, key=lambda t: -t[1])], tolerance)[:LINE_QUADS_BY_COVER]
+    return _dedupe(by_area + by_cover, tolerance)
 
 
 def _scaled(img_bgr: np.ndarray, side: int) -> tuple[np.ndarray, float]:
@@ -142,16 +297,19 @@ def _scaled(img_bgr: np.ndarray, side: int) -> tuple[np.ndarray, float]:
     return cv2.resize(img_bgr, (_round(w * scale), _round(h * scale)), interpolation=cv2.INTER_AREA), scale
 
 
-def contour_candidates(img_bgr: np.ndarray) -> list[np.ndarray]:
-    """Fast source: closed outlines and their inner-frame expansions, full-res coords."""
+def fast_candidates(img_bgr: np.ndarray) -> list[np.ndarray]:
+    """Fast sources: closed outlines with their inner-frame expansions, then line quads;
+    full-res coords."""
     small, scale = _scaled(img_bgr, DETECT_SIDE)
-    edges = _edges(cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0))
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    edges = _edges(cv2.GaussianBlur(gray, (5, 5), 0))
     quads = []
     for q in _contour_quads(edges)[:2]:
         quads.append(q)
         quads.extend(expand(q, *preset) for preset in FRAME_PRESETS)
+    quads.extend(_line_quads(gray))
     quads = _dedupe(quads, 0.01 * math.hypot(*small.shape[:2]))
-    return [q / scale for q in quads[:MAX_CANDIDATES]]
+    return [q / scale for q in quads]
 
 
 def grabcut_candidates(img_bgr: np.ndarray) -> list[np.ndarray]:

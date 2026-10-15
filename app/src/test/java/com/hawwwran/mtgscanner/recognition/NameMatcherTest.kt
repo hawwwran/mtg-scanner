@@ -11,10 +11,13 @@ class NameMatcherTest {
         listOf(
             "Sungrass Prairie", "Glacial Fortress", "Island", "Plains", "Lim-Dûl's Vault",
             "Fire // Ice", "Brazen Borrower // Petty Theft", "Urza's Saga", "Bill Potts",
+            "Squirrel Sovereign", "Who // What // When // Where // Why",
         ),
     )
 
     private fun line(text: String, top: Int = 0) = OcrLine(text, Box(0, top, 100, top + 20))
+    private fun line(text: String, left: Int, top: Int, right: Int, height: Int = 20) =
+        OcrLine(text, Box(left, top, right, top + height))
 
     @Test
     fun `exact title wins`() {
@@ -62,6 +65,96 @@ class NameMatcherTest {
     @Test
     fun `a misread face of a split card resolves to the full name`() {
         assertEquals("Brazen Borrower // Petty Theft", matcher.bestMatch(listOf(line("Petty Thef7")))?.name)
+    }
+
+    @Test
+    fun `a word OCR split off the end of a text line is not a title`() {
+        // "...stole it from Leafpaw, who" read as two lines side by side.
+        val m = matcher.bestMatch(
+            listOf(
+                line("Bquirrel Bovereign", 40, 40, 400),
+                line("Lightroot, who stole u from Leafpaw,", 40, 700, 560),
+                line("who", 572, 701, 612),
+            ),
+        )!!
+        assertEquals("Squirrel Sovereign", m.name)
+    }
+
+    @Test
+    fun `a stray character before a single-word title does not hide it`() {
+        // A transform card's sun icon read as "O".
+        val m = matcher.bestMatch(listOf(line("O", 10, 40, 30), line("Island", 40, 40, 200)))!!
+        assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a card name split off after a short word of rules text is not a title`() {
+        val m = matcher.bestMatch(
+            listOf(
+                line("Glacial Fortrcss", 40, 40, 400),
+                line("unless you control a Plains or", 40, 700, 500),
+                line("an", 510, 700, 540),
+                line("Island.", 550, 700, 640),
+            ),
+        )!!
+        assertEquals("Glacial Fortress", m.name)
+    }
+
+    @Test
+    fun `a multi-word name in small type under a title is still a title`() {
+        // Flavor-named cards print the real name right under the big in-universe title.
+        val m = matcher.bestMatch(listOf(line("Godzilla, King of the Monsters", 40, 40, 500), line("Glacial Fortress", 40, 62, 300)))!!
+        assertEquals("Glacial Fortress", m.name)
+    }
+
+    @Test
+    fun `a single-word title with its mana cost after it is still a title`() {
+        val m = matcher.bestMatch(listOf(line("Island", 40, 40, 200), line("1UU", 420, 40, 470)))!!
+        assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a card name split off after a one-letter word is not a title`() {
+        val m = matcher.bestMatch(
+            listOf(line("Glacial Fortrcss", 40, 40, 400), line("Search your library for a", 40, 700, 480), line("Island", 490, 700, 600)),
+        )!!
+        assertEquals("Glacial Fortress", m.name)
+    }
+
+    @Test
+    fun `a mana cost before a single-word title does not hide it`() {
+        // Futureshifted frames put the cost left of the name.
+        val m = matcher.bestMatch(listOf(line("1G", 10, 40, 40), line("Island", 50, 40, 200)))!!
+        assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a single-word name in small type under a big flavor title is still a title`() {
+        val m = matcher.bestMatch(listOf(line("Anguirus, Armored Killer", 40, 40, 500, height = 40), line("Island", 40, 85, 160)))!!
+        assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a neighbouring card's text further along the row does not hide a title`() {
+        // Binder: the card on the left ends with its mana cost, then card borders and a gap.
+        val m = matcher.bestMatch(listOf(line("2GG", 300, 40, 350), line("Island", 400, 40, 560)))!!
+        assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a lone word continuing a paragraph is not a title`() {
+        // OCR of a live frame of the retro-frame Squirrel Sovereign: "who" ends a flavor line.
+        val m = matcher.bestMatch(
+            listOf(line("Bquirrel Bovereign", 40), line("Lightroot, who stole u from Leafpaw,", 700), line("who", 722)),
+        )!!
+        assertEquals("Squirrel Sovereign", m.name)
+    }
+
+    @Test
+    fun `an exact title beats a fuzzy one above it`() {
+        // Another card's title above the scanned one, misread.
+        val m = matcher.bestMatch(listOf(line("Sungrass Prarie", 50), line("Glacial Fortress", 300)))!!
+        assertEquals("Glacial Fortress", m.name)
     }
 
     @Test

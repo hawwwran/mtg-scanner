@@ -91,7 +91,10 @@ class PhotoRecognitionTest {
                 }
                 val line = "$verdict $file [$variant ${bitmap.width}x${bitmap.height}, OCR ${ocrMs} ms, match ${matchMs} ms] " +
                     "collector=${reading.collector} title=${reading.name?.name}(${reading.name?.score}) -> $outcome"
-                val ocr = reading.ocrText.prependIndent("    | ")
+                // With boxes: title matching weighs where a line sits.
+                val ocr = reading.lines.joinToString("\n") { l ->
+                    "    | ${l.text}" + (l.box?.let { "  [${it.left},${it.top},${it.right},${it.bottom}]" } ?: "")
+                }
                 Log.i(TAG, "$line\n$ocr")
                 if (!ok) failures += "$file [$variant]: expected $name $set/$number, got $outcome"
             }

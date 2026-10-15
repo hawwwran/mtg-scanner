@@ -22,11 +22,6 @@ data class VisualHit(
      * can't choose among these; [VisualMatcher] fills it for the final hit only.
      */
     val ties: List<String> = listOf(scryfallId),
-    /**
-     * How much closer this is than the nearest printing of the same card outside [ties]; null
-     * when the card has no other scan. Set with [ties].
-     */
-    val printingMargin: Int? = null,
 )
 
 /**
@@ -48,9 +43,6 @@ class VisualIndex internal constructor(
     }
 
     fun hasName(name: String): Boolean = name in byName
-
-    /** Whether the printing with Scryfall id [id] of card [name] has a scan here. */
-    fun hasPrinting(name: String, id: String): Boolean = byName[name]?.any { ids[it] == id } == true
 
     /** Printings (not faces) in the index for one card name: 0 = unknown, 1 = no choice. */
     fun printingCount(name: String): Int = byName[name]?.map { ids[it] }?.distinct()?.size ?: 0
@@ -86,15 +78,11 @@ class VisualIndex internal constructor(
     private fun hit(i: Int, distance: Int, margin: Int?) =
         VisualHit(ids[i], names[i], sets[i], numbers[i], distance, margin)
 
-    /** [hit] with its near-tied printings of the same card listed, and its margin over the rest. */
+    /** [hit] with its near-tied printings of the same card listed. */
     fun withTies(hit: VisualHit, query: CardHashes): VisualHit {
         val subset = byName[hit.name] ?: return hit
-        val dist = subset.associateWith { distance(it, query) }
-        val ties = subset.filter { dist.getValue(it) <= hit.distance + TIE_SLACK }.map { ids[it] }.distinct()
-            .ifEmpty { listOf(hit.scryfallId) }
-        val tied = ties.toSet()
-        val nearestOther = subset.filter { ids[it] !in tied }.minOfOrNull { dist.getValue(it) }
-        return hit.copy(ties = ties, printingMargin = nearestOther?.let { it - hit.distance })
+        val ties = subset.filter { distance(it, query) <= hit.distance + TIE_SLACK }.map { ids[it] }.distinct()
+        return hit.copy(ties = ties.ifEmpty { listOf(hit.scryfallId) })
     }
 
     private fun distance(i: Int, q: CardHashes): Int {

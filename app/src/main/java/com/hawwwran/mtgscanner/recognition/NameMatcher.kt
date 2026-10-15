@@ -35,12 +35,45 @@ class NameMatcher(names: Collection<String>) {
 
     val size: Int get() = exact.size
 
-    /** The fuzzy pass only runs when no line is an exact title, the common case for a clear frame. */
+    /**
+     * An exact title, else the best fuzzy one. The fuzzy pass only runs when no line is an exact
+     * title, the common case for a clear frame. A lone word OCR split off running text is no
+     * title ("who", ending a line of Squirrel Sovereign's flavor text, is a face of "Who // What
+     * // When // Where // Why", and beat the title misread as "Bquirrel Bovereign").
+     */
     fun bestMatch(lines: List<OcrLine>): NameMatch? {
+        // Neighbours that count as running text have lowercase letters; mana costs ("1G"), title
+        // icons read as a glyph ("O") and the all-caps collector line don't.
+        val wordy = lines.filter { line -> line.box != null && line.text.any { it.isLowerCase() } }
         val candidates = lines.mapNotNull { line -> titleKey(line)?.let { line to it } }
+            .filterNot { (line, key) -> ' ' !in key && isSplitOffWord(line, wordy) }
         val exactHits = candidates.mapNotNull { (line, key) -> exact[key]?.let { NameMatch(it, 1.0, line) } }
         if (exactHits.isNotEmpty()) return exactHits.reduce { a, b -> if (better(b, a)) b else a }
         return candidates.mapNotNull { (line, key) -> fuzzyMatch(line, key) }.reduceOrNull { a, b -> if (better(b, a)) b else a }
+    }
+
+    /**
+     * Whether a single-word [line] has running text right above it (same type size, less than a
+     * line height up, overlapping sideways: a paragraph) or right before it on the same row, less
+     * than a line height away (a line OCR split in two; a neighbouring card in a binder is
+     * further). A flavor-named card's real name, printed small under the big in-universe title,
+     * is not part of a paragraph. Single words only: the box geometry is rough (axis-aligned
+     * boxes of a tilted card are taller), so multi-word lines are never dismissed, at the price
+     * of a multi-word card name OCR splits off rules text ("...a card named" | "Llanowar Elves")
+     * passing as a title. Assumes upright text.
+     */
+    private fun isSplitOffWord(line: OcrLine, wordy: List<OcrLine>): Boolean {
+        val b = line.box ?: return false
+        val height = b.height
+        return wordy.any { other ->
+            val o = other.box!!
+            if (other === line) return@any false
+            val above = o.bottom <= b.top + height / 2 && b.top - o.bottom < height && o.left < b.right && b.left < o.right &&
+                o.height * 2 <= height * 3
+            val sameRow = minOf(o.bottom, b.bottom) - maxOf(o.top, b.top) >= height / 2
+            val before = sameRow && o.right <= b.left + height / 2 && b.left - o.right < height
+            above || before
+        }
     }
 
     /** Normalised text if the line could be a title at all. */
@@ -50,6 +83,14 @@ class NameMatcher(names: Collection<String>) {
         if (line.text.trimStart().firstOrNull() in DASHES) return null
         val key = normalise(line.text)
         return key.takeIf { it.length in MIN_LENGTH..MAX_LENGTH }
+    }
+
+    /** Higher score wins; on a tie the line nearer the top of the card (the title) wins. */
+    private fun better(a: NameMatch, b: NameMatch): Boolean {
+        if (a.score != b.score) return a.score > b.score
+        val at = a.line.box?.top ?: Int.MAX_VALUE
+        val bt = b.line.box?.top ?: Int.MAX_VALUE
+        return at < bt
     }
 
     private fun fuzzyMatch(line: OcrLine, key: String): NameMatch? {
@@ -72,14 +113,6 @@ class NameMatcher(names: Collection<String>) {
         // split-card name would pass with a high error rate.
         val score = 1.0 - bestDistance.toDouble() / maxOf(key.length, faceKey.length)
         return if (score >= MIN_FUZZY_SCORE) NameMatch(name, score, line) else null
-    }
-
-    /** Higher score wins; on a tie the line nearer the top of the card (the title) wins. */
-    private fun better(a: NameMatch, b: NameMatch): Boolean {
-        if (a.score != b.score) return a.score > b.score
-        val at = a.line.box?.top ?: Int.MAX_VALUE
-        val bt = b.line.box?.top ?: Int.MAX_VALUE
-        return at < bt
     }
 
     companion object {

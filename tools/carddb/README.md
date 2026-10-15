@@ -28,8 +28,10 @@ takes a minute. Output in `out/`: `carddb.sqlite`, `carddb.sqlite.gz` and `manif
 - `detect_card.py`: card outline candidates in a photo. Mirrored in `CardDetector.kt`.
 - `build_db.py`: the database builder.
 - `eval_photos.py`: detection + matching on `testdata/photos/` against a database or the
-  visual experiment's reference set; `--negatives DIR` runs images without cards, to check
-  the acceptance thresholds against accidental matches.
+  visual experiment's reference set, by picture alone and restricted to the card's name;
+  `--negatives DIR` runs images without cards, to check the acceptance thresholds against
+  accidental matches; `--extra DIR` adds photos listed in `DIR/expected.tsv` (e.g.
+  `temp/photos-extra`). Mirrors `VisualMatcher.kt`.
 
 ## How matching works
 
@@ -37,9 +39,15 @@ takes a minute. Output in `out/`: `carddb.sqlite`, `carddb.sqlite.gz` and `manif
   `tools/visual/README.md` for why these two.
 - Detection returns several outlines and the best database match picks among them, so it
   never has to decide on its own whether it found the sleeve, the card or the card's inner
-  frame. Closed contours (fast) handle plain backgrounds; when the fast candidates give no
-  confident match, GrabCut segmentation handles clutter such as wood grain. Each candidate
-  is hashed upright and upside down.
+  frame. Closed contours handle plain backgrounds; line quads (straight segments assembled
+  into card-shaped rectangles) survive outlines broken by glare or an object touching the
+  card; when neither gives a confident match, GrabCut segmentation handles clutter such as
+  wood grain. Each candidate is hashed upright and upside down. Design and numbers:
+  `docs/plans/card-detection.md`.
+- The winning crop is then aligned: its four sides are nudged (coordinate descent, 1 % steps
+  halved down to 0.25 %) to minimise the distance to the printings of the matched card, the
+  title read or the card the picture names by a 30+ bit lead. A crop a few percent off costs
+  dozens of bits. The aligned crop is kept only if at least as convincing as the start.
 - GrabCut runs 12 iterations with a fixed RNG seed. Its k-means initialisation is random, and
   with the usual 4 iterations the same photo scored anywhere from 134 to 197 bits against the
   right card depending on the seed. The corners are then fitted as lines through each side
@@ -54,11 +62,15 @@ takes a minute. Output in `out/`: `carddb.sqlite`, `carddb.sqlite.gz` and `manif
   count as tied and the app picks among them by artist credit, copyright year, regular set
   over promo and age.
 
-## Calibration (2026-10-14, full database of 112,780 faces)
+## Calibration (2026-10-15, full database of 112,780 faces)
 
-`eval_photos.py --db out/carddb.sqlite`: all 12 test photos showing a whole card matched the
-right card name at 71-141 bits, 36-108 bits ahead of the next name. Images without a card
-(`--negatives`, 33 screenshots and photos; 8 produced an outline) and the two partial-card
-photos came closest at 167-216 bits, at most 9 bits ahead of the next name. The app accepts
-a match at <= 160 bits and >= 25 bits ahead (`VisualMatcher.kt`, mirrored in
-`eval_photos.py`).
+`eval_photos.py --db out/carddb.sqlite --extra ../../temp/photos-extra`: of the 19 photos
+showing a whole card, 18 matched the right card by picture alone at 58-116 bits, 65-123 bits
+ahead of the next name, the right printing among the ties; the 19th (a sleeve-skewed crop,
+28 bits ahead) only with its title read. Images without a card (`--negatives
+../../temp/negatives`, 33 screenshots and photos) and the partial-card photos came closest at
+141-200 bits, at most 24 bits ahead of the next name (28, a near-blank placeholder card, in
+an earlier run), and at 190+ bits when restricted to a title (`--name`). The app accepts a match
+at <= 160 bits and >= 40 bits ahead (`VisualMatcher.kt`, mirrored in `eval_photos.py`); a
+30-bit lead is enough to aim the alignment at a card (above every no-card lead, which the
+aligning would inflate).

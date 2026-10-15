@@ -9,9 +9,15 @@ import org.opencv.imgproc.Imgproc
 /**
  * Identifies a card from its picture: outline candidates (CardDetector) are warped, hashed in
  * both upright and upside-down orientation, and looked up in the [VisualIndex]; the closest
- * hit wins. GrabCut, the slow detector, only runs when the fast one found nothing convincing.
+ * hit wins. GrabCut, the slow detector, only runs when the fast ones found nothing convincing.
+ * The winning crop's sides are then nudged to fit the matched card's printings best: a crop a
+ * few percent off (sleeve edge, card off-centre in it) costs dozens of bits.
+ * tools/carddb/eval_photos.py mirrors this flow.
  */
 class VisualMatcher(private val index: VisualIndex) {
+
+    /** A hit and how it was produced, so the crop can be refined. */
+    private class Candidate(val hit: VisualHit, val hashes: CardHashes, val quad: Quad, val upsideDown: Boolean)
 
     /**
      * Best hit for the card in [photo], restricted to one card's printings when [name] is
@@ -29,19 +35,32 @@ class VisualMatcher(private val index: VisualIndex) {
         Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
         rgba.release()
 
-        val fast = bestOf(rgb, CardDetector.contourCandidates(rgb), name)
-        val chosen = if (fast != null && isConfident(fast.first, name)) {
+        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name)
+        val chosen = if (fast != null && isConfident(fast.hit, name)) {
             fast
         } else {
             val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name)
-            listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.first, b.first, name) === a.first) a else b }
-        }
-        chosen?.let { (hit, query) -> index.withTies(hit, query) }
+            listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.hit, b.hit, name) === a.hit) a else b }
+        } ?: return@matScope null
+        val refined = align(rgb, chosen, name)
+        // Ties from the aligned crop only: telling printings apart (a retro frame from the regular
+        // one) is what aligning is for. Same-scan reprints are the same image, so they stay tied.
+        index.withTies(refined.hit, refined.hashes)
     }
 
-    /** The best hit over all candidate quads, with the hashes that produced it. */
-    private fun bestOf(rgb: Mat, quads: List<Quad>, name: String?): Pair<VisualHit, CardHashes>? {
-        var best: Pair<VisualHit, CardHashes>? = null
+    private fun hashAt(rgb: Mat, quad: Quad, upsideDown: Boolean): CardHashes {
+        val card = CardDetector.warp(rgb, quad)
+        try {
+            if (upsideDown) Core.rotate(card, card, Core.ROTATE_180)
+            return CardHasher.hash(card)
+        } finally {
+            card.release()
+        }
+    }
+
+    /** The best hit over all candidate quads (one warp each, hashed both ways up), with what produced it. */
+    private fun bestOf(rgb: Mat, quads: List<Quad>, name: String?): Candidate? {
+        var best: Candidate? = null
         for (quad in quads) {
             val card = CardDetector.warp(rgb, quad)
             try {
@@ -49,7 +68,7 @@ class VisualMatcher(private val index: VisualIndex) {
                     if (upsideDown) Core.rotate(card, card, Core.ROTATE_180)
                     val hashes = CardHasher.hash(card)
                     val hit = index.search(hashes, name) ?: continue
-                    if (best == null || better(best.first, hit, name) === hit) best = hit to hashes
+                    if (best == null || better(best.hit, hit, name) === hit) best = Candidate(hit, hashes, quad, upsideDown)
                 }
             } finally {
                 card.release()
@@ -57,6 +76,51 @@ class VisualMatcher(private val index: VisualIndex) {
         }
         return best
     }
+
+    /**
+     * Coordinate descent on the four sides' offsets (each tried ± a step, the step halved when
+     * nothing improves), scored against the printings of [name], or of the card the picture
+     * names by a clear margin; its distance may still be over the limit, since a better crop is
+     * what brings it under. Few references, so each try costs one warp and hash.
+     */
+    private fun align(rgb: Mat, start: Candidate, name: String?): Candidate {
+        if (isConfident(start.hit, name) && start.hit.distance <= ALIGN_SKIP_DISTANCE) return start
+        val target = name ?: start.hit.name.takeIf { (start.hit.nameMargin ?: 0) >= ALIGN_MIN_NAME_MARGIN } ?: return start
+        var offsets = DoubleArray(4)
+        var bestHashes: CardHashes? = null
+        var best = index.search(start.hashes, target)?.distance ?: return start
+        var step = ALIGN_STEP
+        var evals = 0
+        while (step >= ALIGN_MIN_STEP && evals < ALIGN_MAX_EVALS) {
+            var improved = false
+            for (side in 0 until 4) {
+                for (sign in intArrayOf(1, -1)) {
+                    if (evals >= ALIGN_MAX_EVALS) break
+                    val trial = offsets.copyOf().also { it[side] += sign * step }
+                    val hashes = hashAt(rgb, start.quad.expanded(trial), start.upsideDown)
+                    evals++
+                    val d = index.search(hashes, target)?.distance ?: continue
+                    if (d < best) {
+                        best = d
+                        offsets = trial
+                        bestHashes = hashes
+                        improved = true
+                        break // the other direction would only go back to where this side was
+                    }
+                }
+            }
+            if (!improved) step /= 2
+        }
+        val hashes = bestHashes ?: return start
+        val hit = index.search(hashes, name) ?: return start
+        // Unrestricted, the nudged crop must still show the card the nudging aimed at, and be at
+        // least as convincing as the start: a lower distance with a thinner name margin isn't.
+        if (name == null && hit.name != target) return start
+        if (better(start.hit, hit, name) !== hit) return start
+        return Candidate(hit, hashes, start.quad.expanded(offsets), start.upsideDown)
+    }
+
+    private fun Quad.expanded(o: DoubleArray) = CardDetector.expand(this, o[0], o[1], o[2], o[3])
 
     companion object {
         /** A confident hit beats an unconfident one; otherwise the closer one wins. */
@@ -69,20 +133,28 @@ class VisualMatcher(private val index: VisualIndex) {
         }
 
         // Calibrated with tools/carddb/eval_photos.py against the full database (112,780 faces):
-        // the 12 test photos showing a whole card matched at 71-141 bits with 36-108 bits to
-        // the next card name; images without a card (and the two partial-card photos) came
-        // closest at 167-216 bits with at most 9 bits to the next name. A small sample: the
-        // margin rule does most of the work, the distance cap is a backstop.
+        // of the 19 test photos showing a whole card, 18 matched by picture alone at 58-116 bits
+        // with 65-123 bits to the next card name (the 19th, a sleeve-skewed crop at 164 bits and
+        // a 28-bit lead, only with its title read); 33 images without a card and the
+        // partial-card photos came closest at 141-200 bits with at most 24 bits to the next name
+        // (28 in an earlier run of the same images), and restricted to a title at 190+ bits. A
+        // small sample: the margin rule does most of the work, the distance cap is a backstop.
         const val MAX_DISTANCE = 160
-        const val MIN_NAME_MARGIN = 25
+        const val MIN_NAME_MARGIN = 40
 
         /**
-         * A picture that beats every other scan of the card by this much can overrule a number
-         * read by the copyright. On the test photos the right printing led the card's next scan
-         * by 20-24 bits (Doctor Who lands) to 65-90 (Squirrel Sovereign, retro vs regular frame);
-         * a crop too poor to tell left them within [VisualIndex.TIE_SLACK].
+         * Enough of a lead to aim the crop at a card; accepting it still takes [MIN_NAME_MARGIN].
+         * Aligning toward a card inflates its lead, so this has to stay above every no-card
+         * image's lead (at most 28); real cards led by 28-98 before aligning.
          */
-        const val MIN_PRINTING_MARGIN = 20
+        private const val ALIGN_MIN_NAME_MARGIN = 30
+
+        /** A confident crop this close gains little from aligning (58-89 bits on the test photos). */
+        private const val ALIGN_SKIP_DISTANCE = 90
+
+        private const val ALIGN_STEP = 0.01 // of the card's width/height
+        private const val ALIGN_MIN_STEP = 0.0025
+        private const val ALIGN_MAX_EVALS = 80
 
         /** A name-restricted search only picks among printings, so it needs no name margin. */
         fun isConfident(hit: VisualHit, restrictedToName: String?): Boolean =

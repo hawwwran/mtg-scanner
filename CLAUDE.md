@@ -78,8 +78,12 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - The collector line is the primary signal; it identifies the exact printing without the
   title. Set code and language are matched case-sensitively (OCR keeps that line in capitals;
   rules text is mixed case).
-- Title matching skips lines starting with a dash: flavor attributions like "—Bill Potts" are
-  often names of other cards. A title read only overrides the collector line when it sits in
+- Title matching dismisses a single-word line with text (2+ letters/digits) right above it or
+  right before it on the same row: OCR can split off a lone word of running text that is a
+  card name ("who" is a face of "Who // What // When // Where // Why"). Multi-word lines are
+  never dismissed (flavor-named cards print the real name in small type right under the
+  title). Lines starting with a dash are skipped too: flavor attributions like "—Bill Potts"
+  are often names of other cards. A title read only overrides the collector line when it sits in
   title-bar position (far above the collector line).
 - Online-only (MTGO/Arena) cards and printings are never an answer: the catalog drops their
   names and set codes, and `ScryfallClient` never returns a digital printing (set/number and id
@@ -89,13 +93,14 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - Scryfall's default printing for a title is often a recent reprint with different art, so a
   title-only read looks further. Frames without a set line still print the collector number
   after the copyright (2003-2014 "Wizards of the Coast, Inc. 123/249", retro reprints "...Coast
-  415"). A number that only one printing carries decides (`TITLE_AND_NUMBER`), unless the
-  artist/year read or a confident picture match contradicts it: a misread digit (or a "2/2"
-  joined to the line) can name another real printing; a picture match overrules it only when
-  decisive (`VisualMatcher.MIN_PRINTING_MARGIN`). The number comes from the accepted frame or
-  the frames pooled before it; a number read only after the add doesn't re-vote (tried: the
-  tiny, intermittent read made voting fragile). `Method.printingRank` orders how directly a
-  printing was read, and `RepeatGuard` lets a more direct read correct the last add.
+  415"). A number that only one printing carries decides (`TITLE_AND_NUMBER`), unless an
+  artist another printing has, or a year that doesn't fit, contradicts it: a misread digit (or
+  a "2/2" joined to the line) can name another real printing. A picture never overrules it (a
+  "decisive picture" margin was tried; aligning the crop toward one printing inflates any such
+  margin). The number is the majority over the frames pooled before the add; a number read
+  only after the add doesn't re-vote (tried: the tiny, intermittent read made voting fragile).
+  `Method.printingRank` orders how directly a printing was read, and `RepeatGuard` lets a more
+  direct read correct the last add.
 - Image matching runs only where text falls short: picking the printing of a title-only read
   (`TITLE_AND_IMAGE`, before the artist/year heuristic) and identifying a card with no
   readable text (`IMAGE`). It can't split printings Scryfall shows with the same scan.
