@@ -26,6 +26,26 @@ class RepeatGuardTest {
     }
 
     @Test
+    fun `the bottom line corrects a printing chosen by the number by the copyright`() {
+        guard.recorded(7, "mh2-175", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0)
+        assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("mh2-415", "Squirrel Sovereign", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `two different numbers by the copyright are one card read twice`() {
+        guard.recorded(7, "mh2-413", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mh2-415", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0))
+    }
+
+    @Test
+    fun `a number read by the copyright is exact too`() {
+        guard.recorded(7, "mh2-175", "Squirrel Sovereign", Method.TITLE_AND_DETAILS, 0)
+        assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("mh2-415", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0))
+        guard.recorded(7, "mh2-415", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mh2-415", "Squirrel Sovereign", Method.TITLE_AND_NUMBER, 0))
+    }
+
+    @Test
     fun `the same card after removal is a new copy`() {
         guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
         assertEquals(RepeatGuard.Decision.Add, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 1))

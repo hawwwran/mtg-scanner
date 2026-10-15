@@ -8,16 +8,20 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
+import com.hawwwran.mtgscanner.data.scryfall.Printings
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
+import com.hawwwran.mtgscanner.data.scryfall.preferredPrinting
 import com.hawwwran.mtgscanner.vision.VisualDatabase
 import com.hawwwran.mtgscanner.vision.VisualMatcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationException
-import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -32,9 +36,15 @@ data class FrameReading(
     val ocrText: String get() = lines.joinToString("\n") { it.text }
 }
 
-enum class Method {
+/**
+ * [printingRank]: how directly the printing was read. 0 = inferred (picture, small print,
+ * Scryfall's default), 1 = a number read without its set (unique among the printings, but a
+ * misread digit can land on another), 2 = set + number read. [byPicture]: the picture chose
+ * the printing (reliable up to same-scan twins, e.g. a surge foil and its regular printing).
+ */
+enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false) {
     /** Set + collector number from the bottom line: exact printing. */
-    COLLECTOR_LINE,
+    COLLECTOR_LINE(printingRank = 2),
 
     /** Title + set code (number unreadable): right set, printing chosen by Scryfall. */
     SET_AND_NAME,
@@ -42,17 +52,24 @@ enum class Method {
     /** The number read found no card, or a different one; title + set decided instead. */
     TITLE_OVER_NUMBER,
 
-    /** Title + picture compared against that card's printings. */
-    TITLE_AND_IMAGE,
+    /** Title + the number printed after the copyright (frames without a set line): exact printing. */
+    TITLE_AND_NUMBER(printingRank = 1),
 
-    /** Title + artist credit / copyright year (old frames): most likely printing. */
+    /** Title + picture compared against that card's printings. */
+    TITLE_AND_IMAGE(byPicture = true),
+
+    /** Title + small print (artist credit, copyright year, a number several printings share): most likely printing. */
     TITLE_AND_DETAILS,
 
     /** Title only: right card, printing is Scryfall's default and may differ. */
     NAME_ONLY,
 
     /** No usable text; the picture alone matched a card in the image database. */
-    IMAGE,
+    IMAGE(byPicture = true),
+    ;
+
+    /** The printing was read off the card, not inferred. */
+    val exactPrinting: Boolean get() = printingRank > 0
 }
 
 sealed interface Resolution {
@@ -79,13 +96,17 @@ class CardRecognizer(
     }
 
     /**
-     * [hints] adds artist/year small print read in other frames of the same card. [photo]
+     * [hints]: small print (artist, year, number) pooled over the frames of the same card. [photo]
      * enables image matching (when the image database is installed) for what text can't pin
      * down: the printing of a title-only read, or a card with no readable text at all.
      */
     suspend fun resolve(reading: FrameReading, hints: PrintedDetails? = null, photo: Bitmap? = null): Resolution {
         val collector = reading.collector
         val ocrName = reading.name
+        // Artist and year from this frame first (they only veto or weigh); the number, the
+        // hardest read and the one that decides alone, from the majority of the frames pooled,
+        // this one included.
+        val details = reading.details.orElse(hints).let { d -> hints?.collectorNumber?.let { d.copy(collectorNumber = it) } ?: d }
 
         val number = collector?.collectorNumber
         if (collector != null && number != null) {
@@ -113,16 +134,10 @@ class CardRecognizer(
                 }
             }
             val default = scryfall.cardByName(ocrName.name, null)
-            if (default != null) {
-                val details = reading.details.orElse(hints)
-                imageMatch(photo, default, details)?.let { return Resolution.Found(it, Method.TITLE_AND_IMAGE, nameAgrees = true) }
-                val chosen = if (details.isEmpty) null else chooseByDetails(default, details)
-                return chosen?.let { Resolution.Found(it, Method.TITLE_AND_DETAILS, nameAgrees = true) }
-                    ?: Resolution.Found(default, Method.NAME_ONLY, nameAgrees = true)
-            }
+            if (default != null) return printingOf(default, details, photo)
         }
         if (collector?.key == null && ocrName == null) {
-            imageMatch(photo, null, reading.details.orElse(hints))?.let { return Resolution.Found(it, Method.IMAGE, nameAgrees = null) }
+            imageMatch(photo, null, details, null)?.let { return Resolution.Found(it.card, Method.IMAGE, nameAgrees = null) }
         }
         return Resolution.NotFound(
             when {
@@ -133,13 +148,52 @@ class CardRecognizer(
         )
     }
 
+    /** The printing of a title read: the number by the copyright, the picture, then the small print. */
+    private suspend fun printingOf(default: ScryfallCard, details: PrintedDetails, photo: Bitmap?): Resolution.Found =
+        coroutineScope {
+            // Fetched at most once (a failure isn't retried and timed out again by each step that
+            // wants the list). With a number read the list is needed for sure, so the search
+            // (network) starts alongside the picture match (CPU); started and then not needed, it
+            // would hold the answer until its HTTP call returns, as cancelling can't interrupt it.
+            val printings = async(start = CoroutineStart.LAZY) { fetchPrintings(default) }
+            try {
+                if (details.collectorNumber != null) printings.start()
+                val byImage = imageMatch(photo, default, details, printings)
+                val byNumber = details.collectorNumber?.let { printings.await()?.takeIf { it.complete } }
+                    ?.let { PrintingChooser.byNumber(it.cards, details) }
+                // Disagreeing, one of them is wrong: a misread digit lands on another real printing
+                // more easily than a crop clearly closer to one scan than to all the others does.
+                // A printing without a scan in the database can't win on the picture at all.
+                val pictureCanOverrule = byImage != null && byImage.decisive && byNumber != null &&
+                    byNumber.id !in byImage.tied && visual.index.value?.hasPrinting(default.name, byNumber.id) == true
+                if (byNumber != null && !pictureCanOverrule) {
+                    return@coroutineScope Resolution.Found(byNumber, Method.TITLE_AND_NUMBER, nameAgrees = true)
+                }
+                byImage?.let { return@coroutineScope Resolution.Found(it.card, Method.TITLE_AND_IMAGE, nameAgrees = true) }
+                val chosen = if (details.isEmpty) null else printings.await()?.cards
+                    ?.takeIf { PrintingChooser.informative(it, details) }
+                    ?.let { PrintingChooser.choose(it, details) }
+                chosen?.let { Resolution.Found(it, Method.TITLE_AND_DETAILS, nameAgrees = true) }
+                    ?: Resolution.Found(default, Method.NAME_ONLY, nameAgrees = true)
+            } finally {
+                // An unstarted lazy child would keep the scope open forever.
+                printings.cancel()
+            }
+        }
+
+    /**
+     * [tied]: ids of the printings the picture couldn't tell from [card] (same-art reprints).
+     * [decisive]: the picture beat every other scan of the card clearly.
+     */
+    private class ImageChoice(val card: ScryfallCard, val tied: Set<String>, val decisive: Boolean)
+
     /**
      * The card the picture shows, if the image database is present and the match is
-     * confident. With [title] (the default printing of a title read) it only chooses among
-     * that card's printings. Best effort: any failure here returns null so the text-based
-     * answer still stands.
+     * confident. With [title] (the default printing of a title read, whose [printings] are
+     * passed along) it only chooses among that card's printings. Best effort: any failure
+     * here returns null so the text-based answer still stands.
      */
-    private suspend fun imageMatch(photo: Bitmap?, title: ScryfallCard?, details: PrintedDetails): ScryfallCard? {
+    private suspend fun imageMatch(photo: Bitmap?, title: ScryfallCard?, details: PrintedDetails, printings: Deferred<Printings?>?): ImageChoice? {
         val index = visual.index.value ?: return null
         if (photo == null) return null
         val name = title?.name
@@ -149,13 +203,16 @@ class CardRecognizer(
             Log.d(TAG, "Image match ${hit.setCode}/${hit.collectorNumber} ${hit.name}: ${hit.distance} bits, name margin ${hit.nameMargin}")
             if (!VisualMatcher.isConfident(hit, name)) return null
             val card = if (hit.scryfallId == title?.id) title else scryfall.cardById(hit.scryfallId) ?: return null
-            if (hit.ties.size <= 1) return card
+            val tied = hit.ties.toSet()
+            val decisive = (hit.printingMargin ?: 0) >= VisualMatcher.MIN_PRINTING_MARGIN
+            if (tied.size <= 1) return ImageChoice(card, tied, decisive)
             // Same-art reprints tie on the picture; the printed small print and the usual
             // preferences (regular set over promo, oldest first) choose among them.
-            val tied = hit.ties.toSet()
-            val narrow = { printings: List<ScryfallCard> -> printings.filter { it.id in tied } }
-            // Unreadable or misread small print: still prefer a regular printing, then the oldest.
-            chooseByDetails(card, details, narrow) ?: chooseByDetails(card, PrintedDetails(null, null), narrow) ?: card
+            val all = if (printings != null) printings.await() else fetchPrintings(card)
+            val candidates = all?.cards.orEmpty().filter { it.id in tied }
+            // Unreadable or misread small print: still the usual preference.
+            val chosen = PrintingChooser.choose(candidates, details) ?: candidates.preferredPrinting()
+            ImageChoice(chosen ?: card, tied, decisive)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -168,21 +225,17 @@ class CardRecognizer(
 
     /**
      * Best effort: a failed printings search must not fail a lookup the default printing
-     * answers. [narrow] limits the printings considered (e.g. to those the picture allows).
+     * answers. Run as a child coroutine, an escaping exception would cancel the whole lookup.
      */
-    private suspend fun chooseByDetails(
-        default: ScryfallCard,
-        details: PrintedDetails,
-        narrow: (List<ScryfallCard>) -> List<ScryfallCard> = { it },
-    ): ScryfallCard? {
-        val oracleId = default.oracleId ?: return null
+    private suspend fun fetchPrintings(card: ScryfallCard): Printings? {
+        val oracleId = card.oracleId ?: return null
         return try {
-            PrintingChooser.choose(narrow(scryfall.printings(oracleId)), details)
-        } catch (e: IOException) {
-            Log.w(TAG, "Printings of ${default.name} unavailable", e)
-            null
-        } catch (e: SerializationException) {
-            Log.w(TAG, "Unexpected printings payload for ${default.name}", e)
+            scryfall.printings(oracleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide, like imageMatch: the list only refines an answer already found.
+            Log.w(TAG, "Printings of ${card.name} unavailable", e)
             null
         }
     }

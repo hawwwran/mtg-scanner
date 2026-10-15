@@ -98,10 +98,10 @@ private fun ScanRow(scan: ScanEntity, onClick: () -> Unit) {
                 "${scan.setCode.uppercase()} #${scan.collectorNumber} · ${scan.lang.uppercase()} · ${scan.rarity}",
                 style = MaterialTheme.typography.bodySmall,
             )
-            when (scan.method) {
-                Method.COLLECTOR_LINE.name -> Unit
-                // Reliable up to same-scan twins (e.g. a surge foil and its regular printing).
-                Method.TITLE_AND_IMAGE.name, Method.IMAGE.name ->
+            val method = Method.entries.firstOrNull { it.name == scan.method }
+            when {
+                method?.exactPrinting == true -> Unit
+                method?.byPicture == true ->
                     Text("Printing matched by picture", style = MaterialTheme.typography.bodySmall)
                 else -> Text("Printing unverified", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }

@@ -76,6 +76,14 @@ class VisualMatcher(private val index: VisualIndex) {
         const val MAX_DISTANCE = 160
         const val MIN_NAME_MARGIN = 25
 
+        /**
+         * A picture that beats every other scan of the card by this much can overrule a number
+         * read by the copyright. On the test photos the right printing led the card's next scan
+         * by 20-24 bits (Doctor Who lands) to 65-90 (Squirrel Sovereign, retro vs regular frame);
+         * a crop too poor to tell left them within [VisualIndex.TIE_SLACK].
+         */
+        const val MIN_PRINTING_MARGIN = 20
+
         /** A name-restricted search only picks among printings, so it needs no name margin. */
         fun isConfident(hit: VisualHit, restrictedToName: String?): Boolean =
             hit.distance <= MAX_DISTANCE && (restrictedToName != null || (hit.nameMargin ?: 0) >= MIN_NAME_MARGIN)

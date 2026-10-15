@@ -18,20 +18,29 @@ class RepeatGuard {
 
     private var last: Entry? = null
 
-    private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val exact: Boolean)
+    private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int)
 
+    /**
+     * A more direct read of the printing ([Method.printingRank]) corrects the last add. Only a
+     * second set + number read of another printing means a second card: a lone number can be a
+     * misread.
+     */
     fun decide(cardId: String, name: String, method: Method, epoch: Int): Decision {
         val prev = last
         if (prev == null || prev.epoch != epoch || prev.name != name) return Decision.Add
-        val exact = method == Method.COLLECTOR_LINE
+        val rank = method.printingRank
         return when {
-            exact && prev.exact -> if (cardId == prev.cardId) Decision.Skip else Decision.Add
-            exact -> Decision.Upgrade(prev.scanId)
+            rank == MAX_RANK && prev.rank == MAX_RANK -> if (cardId == prev.cardId) Decision.Skip else Decision.Add
+            rank > prev.rank -> Decision.Upgrade(prev.scanId)
             else -> Decision.Skip
         }
     }
 
     fun recorded(scanId: Long, cardId: String, name: String, method: Method, epoch: Int) {
-        last = Entry(scanId, cardId, name, epoch, exact = method == Method.COLLECTOR_LINE)
+        last = Entry(scanId, cardId, name, epoch, method.printingRank)
+    }
+
+    private companion object {
+        val MAX_RANK = Method.COLLECTOR_LINE.printingRank
     }
 }

@@ -185,9 +185,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private fun summary(found: Resolution.Found): String {
         val card = found.card
         val price = card.prices.eur?.let { "€$it" } ?: card.prices.usd?.let { "$$it" } ?: "no price"
-        val printing = "${card.set.uppercase()} #${card.collectorNumber}" + when (found.method) {
-            Method.COLLECTOR_LINE -> ""
-            Method.TITLE_AND_IMAGE, Method.IMAGE -> " (matched by picture)"
+        val printing = "${card.set.uppercase()} #${card.collectorNumber}" + when {
+            found.method.exactPrinting -> ""
+            found.method.byPicture -> " (matched by picture)"
             else -> " (printing unverified)"
         }
         return "$printing · $price"

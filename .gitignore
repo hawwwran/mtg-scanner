@@ -24,3 +24,6 @@ __pycache__/
 # testdata/hash_golden.tsv describe them
 testdata/photos/
 testdata/refs/
+
+# Working files that survive reboots (drafts, extra test images); never committed
+temp/

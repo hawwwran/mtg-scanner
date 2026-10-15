@@ -25,7 +25,8 @@ import org.junit.runner.RunWith
  *
  * The `expect` column says what text recognition can promise for a photo: `exact` (right
  * printing), `card` (right card; printing is best effort and reported, not asserted), or
- * `none` (nothing readable; returning no card is fine, a wrong card is not).
+ * `none` (nothing readable; returning no card is fine, a wrong card is not). An online-only
+ * printing always fails.
  *
  * Needs network (Scryfall) and the photos in testdata/photos/, which are not committed.
  * Image matching runs too when the app was built with the bundled database
@@ -74,6 +75,7 @@ class PhotoRecognitionTest {
                 val exact = found != null && found.card.set == set && found.card.collectorNumber == number
                 val rightCard = found != null && found.card.name == name
                 val verdict = when {
+                    found?.card?.digital == true -> "FAIL" // online-only printings must never come back
                     exact -> "PASS"
                     expect == "exact" -> "FAIL"
                     rightCard -> "OK (other printing)"

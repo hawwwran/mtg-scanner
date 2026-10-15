@@ -12,6 +12,9 @@ Room, OkHttp, Coil 3) that scans Magic: The Gathering cards. Package `com.hawwwr
 Personal project. The user wants recognition proven on real cards before any collection
 features (decks etc.); don't add those unprompted.
 
+**`docs/STATUS.md` tracks what is done, in progress and planned: read it first, and keep it
+current** (the user asked for it). Designs for bigger work go in `docs/plans/`.
+
 ## Build, test, run
 
 Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 is unsupported.
@@ -30,10 +33,15 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   which `app/build.gradle.kts` adds as an asset dir (gitignored, ~15 MB). Without it the app
   builds and image matching is off. `VisualDatabase.initialize()` copies it out on first
   launch, or when the bundled `built_at` is newer than the installed one.
-- Test runs on the vivo occasionally stall 20-60 s at random steps (one 9.5 min). The
-  instrumentation process has no visible activity, so FunTouch most likely treats it as
-  background and starves it of CPU; the log shows "NativeAlloc concurrent copying GC ... total
-  23s". Detection timed in isolation is steady (contour 25-200 ms, GrabCut ~0.5 s).
+- Test runs on the vivo stall (seconds to many minutes) because Android's cached-app freezer
+  freezes the instrumentation process, which has no visible activity:
+  `/sys/fs/cgroup/uid_<uid>/pid_<pid>/cgroup.freeze` reads 1, and `am unfreeze` doesn't help.
+  A request in flight when it freezes times out (`SocketTimeoutException`). Bring the app to
+  the front once the run has started (`am start -n
+  com.hawwwran.mtgscanner.debug/com.hawwwran.mtgscanner.MainActivity` after logcat shows
+  `TestRunner: run started`).
+- Close the app after every device run or live check (`adb shell am force-stop
+  com.hawwwran.mtgscanner.debug`): the camera left running heats the phone.
 - Test device: vivo V2145 (Android 15, FunTouch). Take screenshots to
   `/data/local/tmp/` (not `/sdcard/`, which the media scanner may index into the user's gallery):
   `adb shell screencap -p /data/local/tmp/s.png && adb pull /data/local/tmp/s.png`.
@@ -45,11 +53,13 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   lines into a `FrameReading` (collector info + title match); `resolve()` turns that into a
   Scryfall card. `ScanVoter` decides when continuous scanning adds a card; `RepeatGuard` keeps
   one physical card from being added twice (or upgrades a title-only add to the exact
-  printing). `PrintingChooser` picks an old-frame printing from artist credit + copyright year;
-  `DetailsPool` collects that small print across frames. All of these take plain `OcrLine`s or
+  printing). `PrintingChooser` picks the printing of a title-only read from the small print:
+  the number after the copyright, artist credit, copyright year; `DetailsPool` collects that
+  small print across frames. All of these take plain `OcrLine`s or
   model objects, so they are JVM-testable without ML Kit.
-- `data/scryfall/`: `ScryfallClient` (throttled, in-memory cache) and `CardCatalog` (set codes
-  + card names cached in files dir, 3-day refresh, stale cache used when offline).
+- `data/scryfall/`: `ScryfallClient` (throttled, in-memory cache) and `CardCatalog` (paper set
+  codes, card names and the online-only names to drop from them, cached in files dir, 3-day
+  refresh, stale cache used when offline).
 - `data/`: Room `ScanEntity` + `ScanRepository`, which also stores the scan photo (JPEG, long
   side ≤ 2000 px) in files dir.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
@@ -71,8 +81,21 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - Title matching skips lines starting with a dash: flavor attributions like "—Bill Potts" are
   often names of other cards. A title read only overrides the collector line when it sits in
   title-bar position (far above the collector line).
+- Online-only (MTGO/Arena) cards and printings are never an answer: the catalog drops their
+  names and set codes, and `ScryfallClient` never returns a digital printing (set/number and id
+  lookups treat one as not found; a title whose default is digital gets a paper printing, e.g.
+  Scryfall's default Black Lotus is Vintage Masters, an MTGO set). The image database holds
+  paper printings only.
 - Scryfall's default printing for a title is often a recent reprint with different art, so a
-  title-only read uses `PrintingChooser` before falling back to that default.
+  title-only read looks further. Frames without a set line still print the collector number
+  after the copyright (2003-2014 "Wizards of the Coast, Inc. 123/249", retro reprints "...Coast
+  415"). A number that only one printing carries decides (`TITLE_AND_NUMBER`), unless the
+  artist/year read or a confident picture match contradicts it: a misread digit (or a "2/2"
+  joined to the line) can name another real printing; a picture match overrules it only when
+  decisive (`VisualMatcher.MIN_PRINTING_MARGIN`). The number comes from the accepted frame or
+  the frames pooled before it; a number read only after the add doesn't re-vote (tried: the
+  tiny, intermittent read made voting fragile). `Method.printingRank` orders how directly a
+  printing was read, and `RepeatGuard` lets a more direct read correct the last add.
 - Image matching runs only where text falls short: picking the printing of a title-only read
   (`TITLE_AND_IMAGE`, before the artist/year heuristic) and identifying a card with no
   readable text (`IMAGE`). It can't split printings Scryfall shows with the same scan.
@@ -84,3 +107,6 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 
 - Commits: identity `hawwwran` on `master`, no AI/co-author trailer.
 - `testdata/photos/` and `tools/.venv`, `tools/visual/cache`, `tools/visual/out` are gitignored.
+- `temp/` (gitignored, survives reboots) is for working files: drafts in progress, extra test
+  photos (`temp/photos-extra/`, listed in its own `expected.tsv`), no-card images for threshold
+  checks (`temp/negatives/`). Prefer it over `/tmp` for anything worth keeping.

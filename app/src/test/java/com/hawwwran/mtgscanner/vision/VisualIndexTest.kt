@@ -58,6 +58,17 @@ class VisualIndexTest {
     }
 
     @Test
+    fun `ties and printing margin cover the card's other scans`() {
+        val (index, hashes) = index(300)
+        val name = index.nameAt(5)
+        val hit = index.withTies(index.search(hashes[5], name = name)!!, hashes[5])
+        val others = hashes.indices.filter { index.nameAt(it) == name && it != 5 }.map { dist(hashes[5], hashes[it]) }
+        // Random 512-bit hashes are ~256 bits apart: nothing ties, the margin is the nearest other.
+        assertEquals(listOf("id5"), hit.ties)
+        assertEquals(others.minOrNull(), hit.printingMargin)
+    }
+
+    @Test
     fun `restricted search stays within the name and has no margin`() {
         val (index, hashes) = index(300)
         val hit = index.search(hashes[5], name = index.nameAt(5))!!
