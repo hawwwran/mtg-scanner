@@ -24,7 +24,11 @@ data class Observation(val collectorKey: String?, val name: String?) {
  *   resets the count, so a single misread never adds a card.
  * - The accepted card is not added again while it stays in view. Once no card text has
  *   been seen for [goneAfterMs], the card counts as removed and [presenceEpoch] advances,
- *   so the same card shown again (a second copy) is added again.
+ *   so the same card shown again (a second copy) is added again. The accepted card's set
+ *   line read alone counts as its text: OCR can miss a title for over a second (a showcase
+ *   font, the mana cost run into it), and a card under a scanning box was added again and
+ *   again. Only frames that read nothing end a presence, and the time scanning was held
+ *   ([resumed]) doesn't count.
  * - After a title-only acceptance, frames that read the collector line vote again;
  *   [RepeatGuard] turns that second acceptance into an upgrade of the first add.
  *
@@ -38,19 +42,27 @@ class ScanVoter(
     private var candidate: Observation? = null
     private var count = 0
     private var accepted: Observation? = null
+    /** The accepted card's set, once known (its collector line, or the resolved card). */
+    private var acceptedSet: String? = null
     private var lastSeenAt = Long.MIN_VALUE
 
     @Volatile
     var presenceEpoch = 0
         private set
 
-    /** Returns the observation to add when this frame completes a vote, else null. */
+    /** Returns the observation to add when this frame completes a vote, else null. [setCode]: a set line the frame read. */
     @Synchronized
-    fun offer(obs: Observation, nowMs: Long): Observation? {
+    fun offer(obs: Observation, nowMs: Long, setCode: String? = null): Observation? {
         if (obs.isEmpty) {
+            // Tokens and emblems are filed under "t" + their set ("tdsk"); the line prints the set.
+            if (setCode != null && (setCode == acceptedSet || "t$setCode" == acceptedSet)) {
+                lastSeenAt = nowMs
+                return null
+            }
             if (lastSeenAt != Long.MIN_VALUE && nowMs - lastSeenAt > goneAfterMs) {
                 if (accepted != null) presenceEpoch++
                 accepted = null
+                acceptedSet = null
                 candidate = null
                 count = 0
                 lastSeenAt = Long.MIN_VALUE
@@ -83,18 +95,28 @@ class ScanVoter(
         val needed = if (winner.collectorKey != null) required else requiredNameOnly
         if (count < needed) return null
         accepted = winner
+        acceptedSet = winner.collectorKey?.substringBefore('/')
         candidate = null
         count = 0
         return winner
     }
 
+    /** Frames come again after scanning was held (a picker open over the card): the time without frames isn't the card gone. */
+    @Synchronized
+    fun resumed(nowMs: Long) {
+        if (lastSeenAt != Long.MIN_VALUE) lastSeenAt = nowMs
+    }
+
     /**
      * Fills in the name once a collector-only acceptance is resolved, so later title reads
-     * of the same card match. Ignored if another card has been accepted meanwhile.
+     * of the same card match, and the set of a title-only one. Ignored if another card has been
+     * accepted meanwhile.
      */
     @Synchronized
-    fun resolved(obs: Observation, name: String) {
+    fun resolved(obs: Observation, name: String, set: String) {
         val current = accepted ?: return
-        if (current == obs && current.name == null) accepted = current.copy(name = name)
+        if (current != obs) return
+        if (current.name == null) accepted = current.copy(name = name)
+        acceptedSet = set
     }
 }

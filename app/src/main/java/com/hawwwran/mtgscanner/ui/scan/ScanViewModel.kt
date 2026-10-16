@@ -1,11 +1,14 @@
 package com.hawwwran.mtgscanner.ui.scan
 
 import android.app.Application
+import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.mlkit.common.MlKitException
@@ -77,7 +80,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val recognizer = container.recognizer
     private val scans = container.scans
 
-    private val _state = MutableStateFlow(ScanUiState())
+    // The zoom suits whatever holds the phone over the card (a scanning box), so it stays as left.
+    private val prefs = app.getSharedPreferences("scanner", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(ScanUiState(zoom = prefs.getFloat(ZOOM_KEY, 1f)))
     val state: StateFlow<ScanUiState> = _state
 
     private val _events = MutableSharedFlow<ScanEvent>(extraBufferCapacity = 8)
@@ -124,12 +130,19 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     fun holdScanning(holder: String, hold: Boolean) {
         if (hold) holders += holder else holders -= holder
-        analyzer.enabled = !_state.value.paused && holders.isEmpty()
+        val enabled = !_state.value.paused && holders.isEmpty()
+        // The card the picker was opened over is still under the camera, not a new copy.
+        if (enabled && !analyzer.enabled) voter.resumed(SystemClock.elapsedRealtime())
+        analyzer.enabled = enabled
     }
 
     fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
 
-    fun toggleZoom() = _state.update { it.copy(zoom = if (it.zoom > 1f) 1f else 2f) }
+    fun toggleZoom() {
+        val zoom = if (_state.value.zoom > 1f) 1f else 2f
+        prefs.edit { putFloat(ZOOM_KEY, zoom) }
+        _state.update { it.copy(zoom = zoom) }
+    }
 
     fun scanFromGallery(uri: Uri) {
         if (_state.value.galleryBusy) return
@@ -196,7 +209,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
                     is Resolution.Found -> {
                         val card = result.card
-                        voter.resolved(obs, card.name)
+                        voter.resolved(obs, card.name, card.set)
                         // Read inside the card's outline when another card was in view: a scan of
                         // this presence (a Skip below) gets it like any frame's.
                         result.starLine?.let { noteStar(it, epoch) }
@@ -340,6 +353,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "ScanViewModel"
+        const val ZOOM_KEY = "zoom"
     }
 }
 

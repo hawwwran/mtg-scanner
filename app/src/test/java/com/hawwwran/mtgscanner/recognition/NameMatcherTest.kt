@@ -12,6 +12,7 @@ class NameMatcherTest {
             "Sungrass Prairie", "Glacial Fortress", "Island", "Plains", "Lim-Dûl's Vault",
             "Fire // Ice", "Brazen Borrower // Petty Theft", "Urza's Saga", "Bill Potts",
             "Squirrel Sovereign", "Who // What // When // Where // Why", "Well Done", "Black Lotus",
+            "Glamorous Outlaw", "Dredge", "Stinkweed Imp", "Vanishing",
         ),
     )
 
@@ -111,6 +112,67 @@ class NameMatcherTest {
     fun `a single-word title with its mana cost after it is still a title`() {
         val m = matcher.bestMatch(listOf(line("Island", 40, 40, 200), line("1UU", 420, 40, 470)))!!
         assertEquals("Island", m.name)
+    }
+
+    @Test
+    fun `a mana cost OCR ran into the title is cut off`() {
+        // Live frames of the showcase Glamorous Outlaw (snc/309) from a scanning box.
+        for (text in listOf("Glamorous OutlawA0G0)", "Glamorous Outlaw/AH O00)", "Glamorous Outlaw 309", "Glamorous OutlawG096", "Glamorous Outlaw30-0")) {
+            assertEquals(text, "Glamorous Outlaw", matcher.bestMatch(listOf(line(text)))?.name)
+        }
+    }
+
+    @Test
+    fun `a title with its cost run in beats a lone word of the rules text`() {
+        // The frame that added "Who // What // When // Where // Why" (stored scan OCR, box at 2x):
+        // "When" read as a line of its own, the title only with its cost.
+        val m = matcher.bestMatch(
+            listOf(
+                line("Glamorous Outlaw000)", 40, 40, 700),
+                line("Ccreafure Vampire Rogue", 40, 640, 500),
+                line("1Glamorous Outlaw enters the", 40, 700, 600),
+                line("When", 40, 760, 120),
+            ),
+        )
+        assertEquals("Glamorous Outlaw", m?.name)
+    }
+
+    @Test
+    fun `a keyword line under the title keeps its cost`() {
+        // "Dredge" is a card too; only the top line of the text, the title, loses a cost.
+        val m = matcher.bestMatch(listOf(line("Stinkweed lmp", 40, 40, 300), line("Creature — Imp", 40, 360, 300), line("Dredge 5", 40, 440, 160)))
+        assertEquals("Stinkweed Imp", m?.name)
+    }
+
+    @Test
+    fun `a keyword line at the top of a close-up keeps its cost`() {
+        // The title is out of frame; "Vanishing" is a card too. A single-word title is too short to run into its cost.
+        val m = matcher.bestMatch(listOf(line("Vanishing 3", 40, 500, 200), line("At the beginning of your upkeep, remove", 40, 540, 500)))
+        assertNull(m)
+    }
+
+    @Test
+    fun `a mana cost read with a lowercase glyph right after a title does not hide it`() {
+        val m = matcher.bestMatch(listOf(line("Island", 40, 40, 200), line("oG", 210, 40, 240)))
+        assertEquals("Island", m?.name)
+    }
+
+    @Test
+    fun `a sentence ending in a number is not cut`() {
+        assertNull(matcher.bestMatch(listOf(line("Island 2,"))))
+    }
+
+    @Test
+    fun `a word OCR split off the start of a rules line is not a title`() {
+        // "When" is a face of "Who // What // When // Where // Why"; the title wasn't read.
+        val m = matcher.bestMatch(
+            listOf(
+                line("When", 343, 1418, 415, height = 57),
+                line("Glamorous Outlaw enters the", 425, 1418, 954, height = 57),
+                line("battlefield, it deals 2 damage to each", 305, 1457, 964, height = 60),
+            ),
+        )
+        assertNull(m)
     }
 
     @Test

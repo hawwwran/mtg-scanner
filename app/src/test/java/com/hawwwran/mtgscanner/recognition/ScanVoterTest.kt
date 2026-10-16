@@ -107,6 +107,57 @@ class ScanVoterTest {
     }
 
     @Test
+    fun `the card's set line read alone keeps it in view`() {
+        // Scanning box: OCR missed the showcase title for over a second while the set line read.
+        val v = ScanVoter()
+        v.offer(prairieTitle, 0)
+        v.offer(prairieTitle, 100)
+        v.resolved(v.offer(prairieTitle, 200)!!, "Sungrass Prairie", "who")
+        for (t in 600L..3000L step 600) assertNull(v.offer(none, t, setCode = "who"))
+        assertEquals(0, v.presenceEpoch)
+        for (t in 3100L..3300L step 100) assertNull(v.offer(prairieTitle, t))
+    }
+
+    @Test
+    fun `another set's line doesn't keep the card in view`() {
+        // A neighbouring card's bottom line.
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        v.offer(prairie, 100)
+        assertNull(v.offer(none, 1500, setCode = "mh3"))
+        assertEquals(1, v.presenceEpoch)
+    }
+
+    @Test
+    fun `a token's set line keeps it in view`() {
+        // Scryfall files a DSK token under tdsk; its line prints DSK.
+        val v = ScanVoter()
+        v.offer(prairieTitle, 0)
+        v.offer(prairieTitle, 100)
+        v.resolved(v.offer(prairieTitle, 200)!!, "Sungrass Prairie", "tdsk")
+        assertNull(v.offer(none, 1000, setCode = "dsk"))
+        assertNull(v.offer(none, 2000, setCode = "dsk"))
+        assertEquals(0, v.presenceEpoch)
+    }
+
+    @Test
+    fun `time scanning was held does not count as the card gone`() {
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        v.offer(prairie, 100)
+        v.resumed(5000)
+        assertNull(v.offer(none, 5500))
+        assertNull(v.offer(prairie, 5600))
+        assertEquals(0, v.presenceEpoch)
+    }
+
+    @Test
+    fun `a set line read alone adds nothing`() {
+        val v = ScanVoter()
+        for (t in 0L..500L step 100) assertNull(v.offer(none, t, setCode = "who"))
+    }
+
+    @Test
     fun `swapping to a different card adds it without a removal gap`() {
         val v = ScanVoter()
         v.offer(prairie, 0)
@@ -120,7 +171,7 @@ class ScanVoterTest {
         val v = ScanVoter()
         v.offer(prairieBottom, 0)
         val accepted = v.offer(prairieBottom, 100)!!
-        v.resolved(accepted, "Sungrass Prairie")
+        v.resolved(accepted, "Sungrass Prairie", "who")
         for (t in 200L..500L step 100) assertNull(v.offer(prairieTitle, t))
     }
 }

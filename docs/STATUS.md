@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-15
+Last updated: 2026-10-16
 
 ## Done
 
@@ -58,9 +58,22 @@ Last updated: 2026-10-15
   title (showcase, borderless; Elrond `ltr/307` was Scryfall's default `ltr/49`); also when the
   number read named another card and the title won.
 
+- Scanning box (2026-10-16; the user printed one, lens ~17 cm above the card): the zoom is
+  remembered (2× suits the box; at 1× the card fills a third of the frame) and set again each
+  time the camera reopens (CameraX drops it when the screen goes off). From the box the
+  showcase Glamorous Outlaw was added 9 times in 95 s: OCR ran the mana cost into the title
+  ("Glamorous OutlawA0G0)", "Glamorous Outlaw 309"), so the title read in a third of the frames
+  and every gap over 1.2 s counted as a new copy. The title matcher now also tries the top line
+  without a cost-like tail, and the card's own set line read alone keeps it in view; replaying the 346
+  logged frames gives 1 add (title read in 320, longest gap 0.9 s). A lone "When" split off the
+  start of a rules line ("Who // What // When // Where // Why" was added) is dismissed like one
+  split off the end. Device: 2× kept across a relaunch and home/back, one add per minute-long
+  box run. Frame log kept in `temp/diag_box.log`.
+
 ## In progress
 
-- Nothing; next card under the camera.
+- Nothing; next card under the camera. A fresh app start re-adds a card already under the
+  box (the repeat guard doesn't outlive the process).
 
 ## Next
 
@@ -69,6 +82,10 @@ Last updated: 2026-10-15
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric
   Rites, recognised by text only).
 - Then test with the user's other cards one at a time: top-loader, old-frame unsleeved.
+- Box frames read the number alone ("309", rarity "C" not read) and the set line joined to the
+  artist ("SNCENONA RIcHARDS"), so the frames never pair set + number; the bottom line zoom
+  pinned the printing only in some adds. Candidates: a number without rarity directly above a
+  set line, and a set line whose language runs into the artist's name.
 - Scan list cleanup: device test runs add scans of whatever card is under the camera (offer
   the user to delete those).
 
@@ -79,6 +96,11 @@ Last updated: 2026-10-15
   `BuildConfig.CARDDB_URL` still empty. Nothing uploaded yet.
 - Other collection features (import/export, legality, settings such as "collapse cards in
   deck"): when the user asks.
+- Lens picker (asked 2026-10-16): not possible on the vivo. Apps see only camera 0 (main, 23 mm
+  equiv., focus from 11 cm; what the scanner already uses) and 1 (front). The ultrawide (focus
+  from 3.5 cm), 2× and 5× tele are system-only cameras: `getCameraCharacteristics("2")` throws
+  "system only device", and only `com.android.camera` uses them. Worth building only for
+  another phone.
 
 ## Working rules for this project
 

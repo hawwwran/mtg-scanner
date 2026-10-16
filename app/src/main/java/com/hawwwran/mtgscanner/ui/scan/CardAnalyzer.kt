@@ -47,7 +47,7 @@ class CardAnalyzer(
                         val reading = recognizer.interpret(task.result.toOcrLines())
                         val now = SystemClock.elapsedRealtime()
                         onFrame(reading, now - started)
-                        val accepted = voter.offer(reading.observation, now)
+                        val accepted = voter.offer(reading.observation, now, reading.collector?.setCode)
                         if (accepted != null) onAccepted(reading, accepted, image.toBitmap().rotated(rotation))
                     }
                 } finally {

@@ -12,6 +12,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -71,6 +72,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -328,8 +330,20 @@ private fun CameraPreview(vm: ScanViewModel, torch: Boolean, zoom: Float) {
     DisposableEffect(lifecycleOwner) {
         onDispose { ProcessCameraProvider.getInstance(context).get().unbindAll() }
     }
-    LaunchedEffect(camera, torch) { camera?.cameraControl?.enableTorch(torch) }
-    LaunchedEffect(camera, zoom) { camera?.cameraControl?.setZoomRatio(zoom) }
+    // CameraX drops zoom and torch when the lifecycle stops (screen off, another app) and the
+    // camera reopens at 1×, so both are set each time it opens, not only when they change.
+    DisposableEffect(camera, torch, zoom) {
+        val cam = camera ?: return@DisposableEffect onDispose {}
+        val cameraState = cam.cameraInfo.cameraState
+        val apply = Observer<CameraState> { state ->
+            if (state.type == CameraState.Type.OPEN) {
+                cam.cameraControl.enableTorch(torch)
+                cam.cameraControl.setZoomRatio(zoom)
+            }
+        }
+        cameraState.observe(lifecycleOwner, apply)
+        onDispose { cameraState.removeObserver(apply) }
+    }
 
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 }

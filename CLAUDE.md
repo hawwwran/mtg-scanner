@@ -101,12 +101,20 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   title. Set code and language are matched case-sensitively (OCR keeps that line in capitals;
   rules text is mixed case).
 - Title matching dismisses a single-word line with text (2+ letters/digits) right above it or
-  right before it on the same row: OCR can split off a lone word of running text that is a
-  card name ("who" is a face of "Who // What // When // Where // Why"). Multi-word lines are
+  right before or after it on the same row: OCR can split off a lone word of running text that
+  is a card name ("who" is a face of "Who // What // When // Where // Why"; "When" off the
+  start of a rules line). Multi-word lines are
   never dismissed (flavor-named cards print the real name in small type right under the
   title). Lines starting with a dash are skipped too: flavor attributions like "—Bill Potts"
   are often names of other cards. A title read only overrides the collector line when it sits in
-  title-bar position (far above the collector line).
+  title-bar position (far above the collector line). OCR runs the mana cost into a long title
+  ("Glamorous OutlawA0G0)", "Glamorous Outlaw 309"): the top line of the text is also tried
+  without a tail of capitals, digits and brackets after its last lowercase letter, if what's
+  left has several words (keyword lines like "Dredge 3" stay unmatched).
+- The accepted card's set line read without its number keeps the card in view (`ScanVoter`'s
+  `setCode`; the set comes from the collector key or the resolved card): from a scanning box,
+  OCR missed a showcase title for over a second at a time and the card was re-added as a
+  second copy every few seconds.
 - Online-only (MTGO/Arena) cards and printings are never an answer: the catalog drops their
   names and set codes, and `ScryfallClient` never returns a digital printing (set/number and id
   lookups treat one as not found; a title whose default is digital gets a paper printing, e.g.
