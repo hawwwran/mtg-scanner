@@ -69,7 +69,8 @@ import kotlinx.coroutines.CancellationException
 import java.io.File
 
 /**
- * The scan and Scryfall's image of the card in one frame, before/after style: a divider the user
+ * For a scan with a photo (a card added by name has none, nothing to compare). The scan and
+ * Scryfall's image of the card in one frame, before/after style: a divider the user
  * drags (or taps) across, the scan left of it and the original right of it. The scan is the card
  * cut out of the photo and straightened ([com.hawwwran.mtgscanner.vision.CardCrops]); without a
  * crop, the photo's middle at the card's shape. Below it, the cards the photo may show instead
@@ -294,4 +295,4 @@ fun ScanVsOriginal(scan: Any, scanIsCrop: Boolean, original: String?, modifier: 
 }
 
 /** A card's width over its height (63 x 88 mm). */
-private const val CARD_ASPECT = 63f / 88f
+const val CARD_ASPECT = 63f / 88f

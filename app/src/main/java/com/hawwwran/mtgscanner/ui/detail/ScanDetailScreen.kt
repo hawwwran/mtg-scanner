@@ -44,11 +44,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
+import com.hawwwran.mtgscanner.ui.decks.BoardToggle
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.data.Money
 import com.hawwwran.mtgscanner.data.Pricing
@@ -56,6 +58,7 @@ import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
 import com.hawwwran.mtgscanner.ui.printing.changePrinting
+import com.hawwwran.mtgscanner.ui.printing.currentPrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import com.hawwwran.mtgscanner.ui.rememberNow
@@ -105,11 +108,14 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                // The card cut out and straightened, as the comparison shows it; the photo until it's made.
-                val made = remember(s.photoPath, s.name) { container.crops.existing(s) }
-                val crop by produceState(made, s.photoPath, s.name) { value = container.crops.cropOf(s) }
-                LabeledImage("Your scan", crop ?: File(s.photoPath), Modifier.weight(1f)) { comparing = true }
-                LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { comparing = true }
+                // The card cut out and straightened, as the comparison shows it; the photo until it's
+                // made. A card added by name has none.
+                if (s.hasPhoto) {
+                    val made = remember(s.photoPath, s.name) { container.crops.existing(s) }
+                    val crop by produceState(made, s.photoPath, s.name) { value = container.crops.cropOf(s) }
+                    LabeledImage("Your scan", crop ?: File(s.photoPath), Modifier.weight(1f)) { comparing = true }
+                }
+                LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { if (s.hasPhoto) comparing = true }
             }
             val owned = s.finish
             val options = s.finishOptions
@@ -129,6 +135,12 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
                 RefreshPriceButton(s.scryfallId)
             }
             DeckButton(s)
+            // Unsorted has no parts.
+            if (s.deckId != null) {
+                BoardToggle(Board.of(s.board), onPick = { board ->
+                    container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
+                })
+            }
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }
@@ -164,7 +176,7 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
 
     if (pickPrinting) {
         scan?.let { s ->
-            EditionSheet(s, onPick = { card ->
+            EditionSheet(s.currentPrinting, onPick = { card ->
                 pickPrinting = false
                 pick(s, card)
             }, onDismiss = { pickPrinting = false })
@@ -213,6 +225,8 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         Method.TITLE_AND_IMAGE.name -> "Title + picture (printing by image match)"
         Method.IMAGE.name -> "Picture only (no readable text)"
         Method.MANUAL.name -> "Chosen by hand"
+        Method.SEARCH.name -> "Added by name"
+        Method.SEARCH_DEFAULT.name -> "Added by name (Scryfall's printing, may differ)"
         else -> "Title only (printing may differ)"
     }
     val finish = owned.label.replaceFirstChar { it.uppercase() } + when {

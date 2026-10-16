@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.AppContainer
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
@@ -41,13 +42,22 @@ sealed interface PrintingList {
 }
 
 /**
- * The paper printings of [scan]'s card, oldest first, from Scryfall. The list is English
- * printings; a pick keeps the scan's language (see [changePrinting]).
+ * A printing the edition sheet starts from: a scan's, or one picked in the name search. [settled]:
+ * read off the card or picked by hand, so tapping it again confirms nothing.
  */
-suspend fun loadPrintings(scryfall: ScryfallClient, scan: ScanEntity): PrintingList = try {
+data class CurrentPrinting(val scryfallId: String, val name: String, val setCode: String, val collectorNumber: String, val settled: Boolean)
+
+val ScanEntity.currentPrinting: CurrentPrinting
+    get() = CurrentPrinting(scryfallId, name, setCode, collectorNumber, methodEnum?.exactPrinting == true)
+
+/**
+ * The paper printings of [current]'s card, oldest first, from Scryfall. The list is English
+ * printings; a scan's pick keeps its language (see [changePrinting]).
+ */
+suspend fun loadPrintings(scryfall: ScryfallClient, current: CurrentPrinting): PrintingList = try {
     // Reversible cards have no oracle id of their own; their face's name finds the card's.
-    val oracleId = scryfall.cardById(scan.scryfallId)?.oracleId
-        ?: scryfall.cardByName(scan.name.substringBefore(" // "), null)?.oracleId
+    val oracleId = scryfall.cardById(current.scryfallId)?.oracleId
+        ?: scryfall.cardByName(current.name.substringBefore(" // "), null)?.oracleId
     if (oracleId == null) {
         PrintingList.Failed("Card not found on Scryfall")
     } else {

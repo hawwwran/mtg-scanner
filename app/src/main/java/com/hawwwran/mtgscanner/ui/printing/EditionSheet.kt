@@ -35,8 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.hawwwran.mtgscanner.data.db.ScanEntity
-import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.rememberContainer
@@ -51,24 +49,24 @@ private sealed interface View {
 }
 
 /**
- * Picks another printing of [scan]'s card edition first, as the user designed it: the printings
- * of the scan's edition, with "Other edition…" below them leading to every edition the card was
+ * Picks another printing of [current]'s card edition first, as the user designed it: the printings
+ * of its edition, with "Other edition…" below them leading to every edition the card was
  * printed in, newest first, and from one of those to its printings. An edition with one printing
- * is picked directly, and the sheet opens on the editions when the scan's own has only one.
+ * is picked directly, and the sheet opens on the editions when the current one has only one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditionSheet(scan: ScanEntity, onPick: (ScryfallCard) -> Unit, onDismiss: () -> Unit) {
+fun EditionSheet(current: CurrentPrinting, onPick: (ScryfallCard) -> Unit, onDismiss: () -> Unit) {
     val container = rememberContainer()
-    val list by produceState<PrintingList>(PrintingList.Loading, scan.scryfallId) { value = loadPrintings(container.scryfall, scan) }
+    val list by produceState<PrintingList>(PrintingList.Loading, current.scryfallId) { value = loadPrintings(container.scryfall, current) }
     val editions = remember(list) { (list as? PrintingList.Loaded)?.cards?.let(::editionsOf) }
     var view by remember { mutableStateOf<View?>(null) }
     val shown = view ?: editions?.let { all ->
-        if ((all.firstOrNull { it.code == scan.setCode }?.printings?.size ?: 0) > 1) View.Printings(scan.setCode, fromList = false) else View.Editions
+        if ((all.firstOrNull { it.code == current.setCode }?.printings?.size ?: 0) > 1) View.Printings(current.setCode, fromList = false) else View.Editions
     }
-    val isCurrent = { card: ScryfallCard -> card.set == scan.setCode && card.collectorNumber == scan.collectorNumber }
+    val isCurrent = { card: ScryfallCard -> card.set == current.setCode && card.collectorNumber == current.collectorNumber }
     // Tapping a guessed current printing confirms it; one read off the card needs no confirming.
-    val pick = { card: ScryfallCard -> if (isCurrent(card) && scan.methodEnum?.exactPrinting == true) onDismiss() else onPick(card) }
+    val pick = { card: ScryfallCard -> if (isCurrent(card) && current.settled) onDismiss() else onPick(card) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -109,10 +107,10 @@ fun EditionSheet(scan: ScanEntity, onPick: (ScryfallCard) -> Unit, onDismiss: ()
                             }
                         }
                         View.Editions -> {
-                            Header("Editions of ${scan.name}", null, onBack = null)
+                            Header("Editions of ${current.name}", null, onBack = null)
                             LazyColumn(Modifier.heightIn(max = 560.dp)) {
                                 items(all, key = { it.code }) { edition ->
-                                    EditionRow(edition, current = edition.code == scan.setCode) {
+                                    EditionRow(edition, current = edition.code == current.setCode) {
                                         val only = edition.printings.singleOrNull()
                                         if (only != null) pick(only) else view = View.Printings(edition.code, fromList = true)
                                     }

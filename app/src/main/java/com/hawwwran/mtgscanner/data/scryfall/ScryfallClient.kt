@@ -354,6 +354,12 @@ class ScryfallClient(private val http: OkHttpClient) {
 
     companion object {
         const val USER_AGENT = "MtgScanner/0.1 (com.hawwwran.mtgscanner)"
+
+        /**
+         * A printing's image on Scryfall's image server, from its id alone: no API request (those
+         * are rate limited), the front face of a double-faced card. [size]: small, normal or large.
+         */
+        fun imageUrl(id: String, size: String = "small"): String = "https://cards.scryfall.io/$size/front/${id[0]}/${id[1]}/$id.jpg"
         private val BASE = "https://api.scryfall.com/".toHttpUrl()
         private const val GENERAL_INTERVAL_MS = 100L
         private const val STRICT_INTERVAL_MS = 500L

@@ -2,6 +2,7 @@ package com.hawwwran.mtgscanner.data.scryfall
 
 import android.util.Log
 import com.hawwwran.mtgscanner.recognition.NameMatcher
+import com.hawwwran.mtgscanner.recognition.NameSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +17,10 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 
-class Catalog(val setCodes: Set<String>, val names: NameMatcher)
+class Catalog(val setCodes: Set<String>, val names: NameMatcher, all: List<String>) {
+    /** Looks cards up by name as the user types it. */
+    val search: NameSearch by lazy { NameSearch(all) }
+}
 
 /**
  * The lookup lists recognition needs offline: every paper set code (validates the collector
@@ -88,7 +92,8 @@ class CardCatalog(private val scryfall: ScryfallClient, private val dir: File) {
         val from = listOf(sets.version, names.version, onlineOnly?.version)
         if (from == builtFrom) return
         val skip = onlineOnly?.list.orEmpty().toHashSet()
-        _catalog.value = Catalog(sets.list.toHashSet(), NameMatcher(names.list.filterNot { it in skip }))
+        val paper = names.list.filterNot { it in skip }
+        _catalog.value = Catalog(sets.list.toHashSet(), NameMatcher(paper), paper)
         builtFrom = from
     }
 

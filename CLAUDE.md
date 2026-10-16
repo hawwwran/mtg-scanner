@@ -12,9 +12,10 @@ Room, OkHttp, Coil 3) that scans Magic: The Gathering cards. Package `com.hawwwr
 Personal project. Decks are being built on the user's request (2026-10-15,
 `docs/plans/decks-and-scan-toolbar.md`); other collection features only when the user asks.
 
-**In development the app's data is disposable** (the user's call, until they say they keep
-real data in the app): the scan DB may be wiped any time, and a schema change needs no
-hand-written migration (Room's destructive fallback is on). The vivo is the user's real phone:
+**The phone holds the user's collection** (since 2026-10-16: 700+ scans in 7 decks). A schema
+change gets a hand-written migration, rehearsed on a copy of the phone's DB against the exported
+schema first (3 to 4 was); Room's destructive fallback is off, so a missing migration crashes
+rather than wipes. Nothing there is wiped without asking. The vivo is the user's real phone:
 nothing outside the app gets touched.
 
 **`docs/STATUS.md` tracks what is done, in progress and planned: read it first, and keep it
@@ -114,6 +115,13 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   detection, hashing and search; `CardDbUpdater` installs new databases from
   `BuildConfig.CARDDB_URL` (empty = off). `MatScope` releases OpenCV Mats: their pixels are
   native memory the GC doesn't account for.
+- Deck parts (`Board`: main, side, maybe): a scan's `board`; the scanner adds to the target
+  deck's part (`DeckRepository.destination()`, taken when a card is accepted), Unsorted has
+  none. A deck lists its parts apart; decklists export them under Deck / Sideboard / Maybeboard.
+- Add by name (`ui/search/AddByNameDialog`): `NameSearch` over the catalog's names, thumbnails
+  from Scryfall's image server by a printing id from the image database (no API request), the
+  edition sheet for the printing (`CurrentPrinting`: a scan's or the picked one). Such a scan
+  (`Method.SEARCH`) has no photo: `photoPath` is empty, and the screens showing "your scan" skip it.
 - Backups (`data/BackupFile.kt` the format, `Backups` the file and database side): a ZIP of
   `backup.json` (every scan column but ids and the photo path, decks by a key) and the photos
   under `photos/`; a new `ScanEntity` column has to go into `BackupScan` too. Import stages
@@ -178,7 +186,7 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 3; Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 4 (deck parts); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

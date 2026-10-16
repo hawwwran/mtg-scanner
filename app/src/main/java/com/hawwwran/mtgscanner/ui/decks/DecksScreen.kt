@@ -160,7 +160,14 @@ private fun DeckRow(
             Text(deckName(summary.deck), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ColorPips(summary.colors, summary.colorless)
-                Text(count(summary.cards, "card"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    listOfNotNull(
+                        count(summary.cards, "card"),
+                        "${summary.side} side".takeIf { summary.side > 0 },
+                        "${summary.maybe} maybe".takeIf { summary.maybe > 0 },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         DeckPrice(summary, now, pricing)

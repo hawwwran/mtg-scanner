@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.hawwwran.mtgscanner.MtgScannerApp
+import com.hawwwran.mtgscanner.data.Destination
 import com.hawwwran.mtgscanner.data.ScanSource
 import com.hawwwran.mtgscanner.data.UpgradeResult
 import com.hawwwran.mtgscanner.data.db.ScanEntity
@@ -246,7 +247,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun scanFromGallery(uri: Uri) {
         if (_state.value.galleryBusy) return
         _state.update { it.copy(galleryBusy = true) }
-        val deckId = container.decks.target.value
+        val into = container.decks.destination()
         viewModelScope.launch {
             try {
                 val resolver = getApplication<Application>().contentResolver
@@ -255,7 +256,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 Log.d(TAG, "Gallery OCR:\n${reading.ocrText}")
                 when (val result = recognizer.resolve(reading, photo = bitmap)) {
                     is Resolution.Found -> {
-                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY, deckId = deckId)
+                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY, deckId = into.deckId, board = into.board)
                         _events.emit(ScanEvent.OpenScan(id))
                     }
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
@@ -300,13 +301,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         // Now: a slow lookup can outlast the two presences the tracker keeps.
         val starLines = stars.linesOf(epoch)
         // The deck it was accepted into, not whatever the user picks while it resolves.
-        val deckId = container.decks.target.value
+        val into = container.decks.destination()
         viewModelScope.launch {
             // A failed card stays accepted in the voter, so it isn't retried every frame while
             // in view; taking it out of view and back retries.
             try {
                 when (val result = recognizer.resolve(reading, hints, frame)) {
-                    is Resolution.NotFound -> onNotFound(reading, obs, frame, deckId, epoch, result.reason)
+                    is Resolution.NotFound -> onNotFound(reading, obs, frame, into, epoch, result.reason)
                     is Resolution.Found -> {
                         val card = result.card
                         voter.resolved(obs, card.name, card.set)
@@ -328,7 +329,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             // The user's own pick of the printing stands; nothing changed to announce.
                             if (upgrade == UpgradeResult.KEPT_BY_HAND) return@launch
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
-                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, deckId)
+                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, into.deckId, board = into.board)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
                             cardInView.added(CardInView.Scan(id, card.id, card.name, result.method.name), epoch)
                             val missed = stars.follow(id, lines, epoch)
@@ -393,7 +394,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What a pick for the shown [Unidentified] needs besides the cards. Main thread only. */
-    private class Unresolved(val token: Long, val reading: FrameReading, val frame: Bitmap, val deckId: Long?, val origin: Origin)
+    private class Unresolved(val token: Long, val reading: FrameReading, val frame: Bitmap, val into: Destination, val origin: Origin)
 
     private var unresolved: Unresolved? = null
     private var unresolvedTokens = 0L
@@ -408,7 +409,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * Likely cards for an accepted card no lookup found, once while it stays in view: a number
      * misread differently each time wins vote after vote, and a dismissed bar mustn't come back.
      */
-    private suspend fun onNotFound(reading: FrameReading, obs: Observation, frame: Bitmap, deckId: Long?, epoch: Int, reason: String) {
+    private suspend fun onNotFound(reading: FrameReading, obs: Observation, frame: Bitmap, into: Destination, epoch: Int, reason: String) {
         if (notFoundOfferEpoch == epoch) {
             _events.emit(ScanEvent.Message(reason))
             return
@@ -416,22 +417,22 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         notFoundOfferEpoch = epoch
         // A title voted on over several frames, which this frame may not have read.
         val voted = obs.name?.takeIf { it != reading.name?.name }?.let { NameMatch(it, 1.0, OcrLine(it, null)) }
-        offerLikelyCards(reading, frame, deckId, listOfNotNull(voted), Origin.NotFound(obs, epoch), reason)
+        offerLikelyCards(reading, frame, into, listOfNotNull(voted), Origin.NotFound(obs, epoch), reason)
     }
 
     /** On the analyzer thread, right after the watch fired, so the presence and titles are this card's. */
     private fun onStalled(reading: FrameReading, frame: Bitmap) {
         val origin = Origin.Stalled(stall.presence)
         val titles = stall.titles()
-        val deckId = container.decks.target.value
-        viewModelScope.launch { offerLikelyCards(reading, frame, deckId, titles, origin, "Can't identify this card") }
+        val into = container.decks.destination()
+        viewModelScope.launch { offerLikelyCards(reading, frame, into, titles, origin, "Can't identify this card") }
     }
 
     /** The likeliest cards for a card the scanner couldn't identify, offered in the bar; without any, [reason] says so. */
     private suspend fun offerLikelyCards(
         reading: FrameReading,
         frame: Bitmap,
-        deckId: Long?,
+        into: Destination,
         titles: List<NameMatch>,
         origin: Origin,
         reason: String,
@@ -453,7 +454,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val token = ++unresolvedTokens
-        unresolved = Unresolved(token, reading, frame, deckId, origin)
+        unresolved = Unresolved(token, reading, frame, into, origin)
         _state.update { it.copy(unidentified = Unidentified(token, choices.cards, frame, choices.crop)) }
     }
 
@@ -478,7 +479,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     val epoch = voter.presenceEpoch
                     val lines = if (inView) stars.linesOf(epoch) else emptySet()
                     val found = Resolution.Found(printing, Method.MANUAL, nameAgrees)
-                    val id = scans.add(found, u.reading, u.frame, ScanSource.CAMERA, lines, u.deckId, PICKED_NOTE)
+                    val id = scans.add(found, u.reading, u.frame, ScanSource.CAMERA, lines, u.into.deckId, PICKED_NOTE, u.into.board)
                     if (inView) {
                         when (val o = u.origin) {
                             is Origin.Stalled -> voter.adopt(printing.name, printing.set, SystemClock.elapsedRealtime())

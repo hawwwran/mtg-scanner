@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.DeckSort
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.PriceTotals
@@ -73,6 +76,7 @@ import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
+import com.hawwwran.mtgscanner.ui.search.AddByNameDialog
 import java.io.File
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -101,6 +105,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
+    var addingByName by remember { mutableStateOf(false) }
     val files = rememberDeckFiles()
 
     /**
@@ -171,6 +176,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                                 }
                             }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
                         }
+                        IconButton(onClick = { addingByName = true }) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
                         IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
                         if (deckId == null) {
                             DeckMenuButton(null, deckName(null), files)
@@ -201,17 +207,29 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                     listState.scrollToItem(0)
                 }
             }
+            // A deck lists its parts apart, each in the chosen order; Unsorted has none.
+            val parts = remember(scans) { scans.indices.groupBy { Board.of(scans[it].board) } }
             LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
-                itemsIndexed(scans, key = { _, scan -> scan.id }) { i, scan ->
-                    SwipeToDelete(onDelete = { deleteWithUndo(scan) }) {
-                        ScanRow(scan, totals.owned[i], totals.prices[i]?.let(pricing::format), now, onClick = { onOpenScan(scan.id) })
+                for (board in Board.entries) {
+                    val rows = parts[board] ?: continue
+                    if (deckId != null) {
+                        item(key = "part-${board.name}") {
+                            PartHeader(board, rows.size, pricing.format(rows.sumOf { totals.prices[it] ?: 0.0 }))
+                        }
                     }
-                    HorizontalDivider()
+                    items(rows, key = { scans[it].id }) { i ->
+                        val scan = scans[i]
+                        SwipeToDelete(onDelete = { deleteWithUndo(scan) }) {
+                            ScanRow(scan, totals.owned[i], totals.prices[i]?.let(pricing::format), now, onClick = { onOpenScan(scan.id) })
+                        }
+                        HorizontalDivider()
+                    }
                 }
             }
         }
     }
 
+    if (addingByName) AddByNameDialog(deckId, onDismiss = { addingByName = false })
     val current = deck
     if (renaming && current != null) RenameDeckDialog(current, onClose = { renaming = false })
     if (deleting && current != null) DeleteDeckDialog(current, scans.size, onClose = { deleting = false }, onDeleted = onBack)
@@ -221,19 +239,25 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
 private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long, onClick: () -> Unit) {
     val crops = rememberContainer().crops
     // The card cut out of the photo, made while the row is shown and kept; the photo meanwhile.
-    val made = remember(scan.photoPath, scan.name) { crops.existing(scan) }
-    val crop by produceState(made, scan.photoPath, scan.name) { value = crops.cropWhileShown(scan) }
+    // None for a card added by name.
+    val hasPhoto = scan.hasPhoto
+    val made = remember(scan.photoPath, scan.name) { if (hasPhoto) crops.existing(scan) else null }
+    val crop by produceState(made, scan.photoPath, scan.name) { if (hasPhoto) value = crops.cropWhileShown(scan) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AsyncImage(
-            model = crop ?: File(scan.photoPath),
-            contentDescription = null,
-            contentScale = if (crop != null) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier.size(48.dp, 64.dp).clip(RoundedCornerShape(4.dp)),
-        )
+        if (hasPhoto) {
+            AsyncImage(
+                model = crop ?: File(scan.photoPath),
+                contentDescription = null,
+                contentScale = if (crop != null) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.size(48.dp, 64.dp).clip(RoundedCornerShape(4.dp)),
+            )
+        } else {
+            Spacer(Modifier.size(48.dp, 64.dp))
+        }
         AsyncImage(
             model = scan.imageUrl,
             contentDescription = null,
@@ -261,6 +285,23 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
         }
     }
 }
+
+@Composable
+private fun PartHeader(board: Board, cards: Int, total: String) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "${board.title} · ${count(cards, "card")}",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(total, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 
 /** Added / Name / Price; the current one shows its direction, and tapping it again flips that. */
 @Composable

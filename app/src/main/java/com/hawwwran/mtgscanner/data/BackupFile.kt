@@ -41,7 +41,7 @@ data class Backup(
 @Serializable
 data class BackupDeck(val key: Int, val name: String, val createdAt: Long)
 
-/** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry. */
+/** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry ("" for none). */
 @Serializable
 data class BackupScan(
     val deck: Int?,
@@ -69,6 +69,8 @@ data class BackupScan(
     val starLines: String,
     val finishByHand: String?,
     val colorIdentity: String?,
+    /** Missing in files from before deck parts: main. */
+    val board: String = "MAIN",
 )
 
 @Serializable
@@ -77,15 +79,17 @@ data class BackupSettings(val currency: String, val beep: Boolean, val vibrate: 
 fun ScanEntity.toBackup(deck: Int?, photo: String) = BackupScan(
     deck, photo, createdAt, source, ocrText, scryfallId, name, setCode, setName, collectorNumber, lang, rarity, imageUrl,
     priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched, pricesAt, method, nameAgrees, finishes, starLines,
-    finishByHand, colorIdentity,
+    finishByHand, colorIdentity, board,
 )
 
+/** Unsorted ([deckId] null) has no parts: its cards are main whatever the file says. */
 fun BackupScan.toEntity(deckId: Long?, photoPath: String) = ScanEntity(
     createdAt = createdAt, source = source, photoPath = photoPath, ocrText = ocrText, scryfallId = scryfallId, name = name,
     setCode = setCode, setName = setName, collectorNumber = collectorNumber, lang = lang, rarity = rarity, imageUrl = imageUrl,
     priceEur = priceEur, priceEurFoil = priceEurFoil, priceUsd = priceUsd, priceUsdFoil = priceUsdFoil,
     priceUsdEtched = priceUsdEtched, pricesAt = pricesAt, method = method, nameAgrees = nameAgrees, finishes = finishes,
     starLines = starLines, finishByHand = finishByHand, deckId = deckId, colorIdentity = colorIdentity,
+    board = if (deckId == null) Board.MAIN.name else board,
 )
 
 /** The decks as the file keeps them, numbered from 1. */
@@ -94,13 +98,20 @@ fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
 
 /**
  * The text decklist tools take (Arena, Moxfield, Archidekt): "4 Lightning Bolt (M10) 146", one
- * line per printing, by name.
+ * line per printing, by name. With a sideboard or maybe part, each part under its heading
+ * ("Deck", "Sideboard", "Maybeboard"), a blank line between them.
  */
-fun decklist(scans: List<ScanEntity>): String =
-    scans.groupBy { Triple(it.name, it.setCode, it.collectorNumber) }
-        .entries
-        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.key.first })
-        .joinToString("\n") { (printing, copies) -> "${copies.size} ${printing.first} (${printing.second.uppercase()}) ${printing.third}" }
+fun decklist(scans: List<ScanEntity>): String {
+    val parts = scans.groupBy { Board.of(it.board) }
+    val lines = { cards: List<ScanEntity> ->
+        cards.groupBy { Triple(it.name, it.setCode, it.collectorNumber) }
+            .entries
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.key.first })
+            .joinToString("\n") { (printing, copies) -> "${copies.size} ${printing.first} (${printing.second.uppercase()}) ${printing.third}" }
+    }
+    if (parts.keys.all { it == Board.MAIN }) return lines(scans)
+    return Board.entries.mapNotNull { board -> parts[board]?.let { "${board.header}\n${lines(it)}" } }.joinToString("\n\n")
+}
 
 private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 

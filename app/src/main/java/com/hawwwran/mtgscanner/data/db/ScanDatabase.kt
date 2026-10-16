@@ -1,5 +1,6 @@
 package com.hawwwran.mtgscanner.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -68,7 +69,12 @@ data class ScanEntity(
      * before it was stored, until the backfill fills it in.
      */
     val colorIdentity: String? = null,
+    /** [com.hawwwran.mtgscanner.data.Board] name: main deck, sideboard or maybe. */
+    @ColumnInfo(defaultValue = "MAIN") val board: String = "MAIN",
 ) : PricedCopy {
+    /** A card added by name has none ([photoPath] empty). */
+    val hasPhoto: Boolean get() = photoPath.isNotEmpty()
+
     /** Scryfall's bigger image of the same card (672x936). */
     val largeImageUrl: String? get() = imageUrl?.replace("/normal/", "/large/")
 }
@@ -117,7 +123,7 @@ interface ScanDao {
     fun observeNewestInDeck(deckId: Long?, limit: Int): Flow<List<ScanEntity>>
 
     @Query(
-        "SELECT deckId, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
+        "SELECT deckId, board, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
             "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
@@ -128,8 +134,12 @@ interface ScanDao {
     @Query("SELECT photoPath FROM scans")
     suspend fun photoPaths(): List<String>
 
-    @Query("UPDATE scans SET deckId = :deckId WHERE id = :id")
+    /** Unsorted has no parts: a card moved there is main. */
+    @Query("UPDATE scans SET deckId = :deckId, board = CASE WHEN :deckId IS NULL THEN 'MAIN' ELSE board END WHERE id = :id")
     suspend fun moveToDeck(id: Long, deckId: Long?)
+
+    @Query("UPDATE scans SET board = :board WHERE id = :id")
+    suspend fun setBoard(id: Long, board: String)
 
     /** Prices belong to the printing: every scan of it gets them. */
     @Query(
@@ -148,6 +158,7 @@ interface ScanDao {
 /** A scan as the deck list needs it: without the photo and OCR text it doesn't use. */
 data class DeckCard(
     val deckId: Long?,
+    val board: String,
     val colorIdentity: String?,
     override val pricesAt: Long,
     override val setCode: String,
@@ -189,7 +200,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class], version = 3)
+@Database(entities = [ScanEntity::class, DeckEntity::class], version = 4)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -215,6 +226,13 @@ abstract class ScanDatabase : RoomDatabase() {
                 // Prices were fetched while scanning.
                 db.execSQL("ALTER TABLE scans ADD COLUMN pricesAt INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE scans SET pricesAt = createdAt")
+            }
+        }
+
+        /** Deck parts; every card so far is in the main deck. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scans ADD COLUMN board TEXT NOT NULL DEFAULT 'MAIN'")
             }
         }
     }

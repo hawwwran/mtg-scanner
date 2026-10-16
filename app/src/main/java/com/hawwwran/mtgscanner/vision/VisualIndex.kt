@@ -87,6 +87,9 @@ class VisualIndex internal constructor(
 
     fun has(name: String, set: String? = null): Boolean = entries(name, set) != null
 
+    /** A printing of the card (any): enough to show what the card looks like. */
+    fun anyPrintingOf(name: String): String? = entries(name, null)?.firstOrNull()?.let { ids[it] }
+
     /** Printings (not faces) in the index for one card name (in [set]): 0 = unknown, 1 = no choice. */
     fun printingCount(name: String, set: String? = null): Int = entries(name, set)?.map { ids[it] }?.distinct()?.size ?: 0
 

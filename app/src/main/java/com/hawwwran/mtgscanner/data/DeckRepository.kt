@@ -29,6 +29,9 @@ data class DeckSummary(
     val unpriced: Int,
     val colors: String,
     val colorless: Boolean,
+    /** Of [cards], those in the sideboard and the maybe part. */
+    val side: Int,
+    val maybe: Int,
     /** When the oldest of the cards' prices was fetched; null for an empty deck. */
     val oldestPricesAt: Long?,
 )
@@ -51,6 +54,8 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
         unpriced = totals.unpriced,
         colors = wubrg(scans.flatMap { s -> s.colorIdentity.orEmpty().map { it.toString() } }),
         colorless = scans.isNotEmpty() && scans.all { it.colorIdentity == "" },
+        side = scans.count { it.board == Board.SIDE.name },
+        maybe = scans.count { it.board == Board.MAYBE.name },
         oldestPricesAt = totals.oldestPricesAt,
     )
 }
@@ -86,9 +91,27 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         }
     }
 
+    private val _targetBoard = MutableStateFlow(Board.of(prefs.getString(BOARD_KEY, null)))
+
+    /** The part of the target deck the scanner adds to (main for Unsorted, whatever this says). */
+    val targetBoard: StateFlow<Board> = _targetBoard
+
+    fun setTargetBoard(board: Board) {
+        _targetBoard.value = board
+        prefs.edit { putString(BOARD_KEY, board.name) }
+    }
+
+    /** The part a card added to [deckId] now goes into: Unsorted has no parts. */
+    fun boardFor(deckId: Long?): Board = if (deckId == null) Board.MAIN else targetBoard.value
+
+    /** Where the scanner adds a card now: taken when a card is accepted, not when it is resolved. */
+    fun destination(): Destination = target.value.let { Destination(it, boardFor(it)) }
+
     /** The flow and the stored value change together: the UI and background checks both set it. */
     @Synchronized
     fun setTarget(deckId: Long?) {
+        // Another deck starts with its main part: a sideboard pick mustn't carry over to it.
+        if (deckId != _target.value) setTargetBoard(Board.MAIN)
         _target.value = deckId
         prefs.edit { if (deckId == null) remove(TARGET_KEY) else putLong(TARGET_KEY, deckId) }
     }
@@ -147,8 +170,12 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         const val TARGET_KEY = "target_deck"
         const val SORT_KEY = "sort_key"
         const val SORT_ASCENDING = "sort_ascending"
+        const val BOARD_KEY = "target_board"
     }
 }
+
+/** A deck ([deckId] null = Unsorted) and its part. */
+data class Destination(val deckId: Long?, val board: Board)
 
 /** Stands for Unsorted (scans in no deck) where a deck id can't be null: routes, keys, prefs. */
 const val UNSORTED_ID = -1L

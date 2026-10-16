@@ -12,10 +12,14 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.inBackground
@@ -195,3 +200,21 @@ private fun mark(label: String, current: Boolean) = if (current) "✓ $label" el
 
 /** "Unsorted" for scans in no deck. */
 fun deckName(deck: DeckEntity?): String = deck?.name ?: "Unsorted"
+
+/** Main / Side / Maybe: the part of a deck a card is in, or the scanner adds to. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BoardToggle(board: Board, onPick: (Board) -> Unit, modifier: Modifier = Modifier) {
+    SingleChoiceSegmentedButtonRow(modifier) {
+        Board.entries.forEachIndexed { i, b ->
+            SegmentedButton(
+                selected = b == board,
+                onClick = { onPick(b) },
+                shape = SegmentedButtonDefaults.itemShape(i, Board.entries.size),
+                icon = {},
+                label = { Text(b.label, maxLines = 1) },
+            )
+        }
+    }
+}
+

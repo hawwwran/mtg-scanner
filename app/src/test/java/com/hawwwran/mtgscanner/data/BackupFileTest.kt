@@ -26,20 +26,38 @@ class BackupFileTest {
         lang = "en", rarity = "common", imageUrl = "https://cards.scryfall.io/normal/front/x.jpg", priceEur = 0.16,
         priceEurFoil = 0.5, priceUsd = 0.2, priceUsdFoil = null, priceUsdEtched = null, pricesAt = 1_700_000_100_000,
         method = "ZOOMED_LINE", nameAgrees = true, finishes = "nonfoil,foil", starLines = "hou/189", finishByHand = "FOIL",
-        deckId = 7, colorIdentity = "",
+        deckId = 7, colorIdentity = "", board = "SIDE",
     )
 
     @Test
     fun `a scan comes back with every column but its ids and file`() {
         val back = scan.toBackup(deck = 1, photo = "photos/abc.jpg").toEntity(deckId = 3, photoPath = "/new/u.jpg")
         assertEquals(scan.copy(id = 0, deckId = 3, photoPath = "/new/u.jpg"), back)
+        // Unsorted has no parts: a sideboard card imported into it is main.
+        assertEquals("MAIN", scan.toBackup(deck = null, photo = "").toEntity(deckId = null, photoPath = "").board)
     }
 
     @Test
     fun `the decklist counts copies per printing, by name`() {
         val bolt = scan.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146")
-        val text = decklist(listOf(scan, bolt, scan, scan.copy(setCode = "ddu", collectorNumber = "31"), bolt))
+        val text = decklist(listOf(scan, bolt, scan, scan.copy(setCode = "ddu", collectorNumber = "31"), bolt).map { it.copy(board = "MAIN") })
         assertEquals("2 Forest (HOU) 189\n1 Forest (DDU) 31\n2 Lightning Bolt (M10) 146", text)
+    }
+
+    @Test
+    fun `a deck with a sideboard lists its parts under their headings`() {
+        val bolt = scan.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146", board = "MAIN")
+        val text = decklist(listOf(bolt, bolt, scan, scan.copy(board = "MAYBE")))
+        assertEquals("Deck\n2 Lightning Bolt (M10) 146\n\nSideboard\n1 Forest (HOU) 189\n\nMaybeboard\n1 Forest (HOU) 189", text)
+    }
+
+    @Test
+    fun `a file from before deck parts reads as main`() {
+        val old = """{"deck":null,"photo":"photos/a.jpg","createdAt":1,"source":"CAMERA","ocrText":"","scryfallId":"x","name":"Forest",""" +
+            """"setCode":"hou","setName":"H","collectorNumber":"189","lang":"en","rarity":"common","imageUrl":null,"priceEur":null,""" +
+            """"priceEurFoil":null,"priceUsd":null,"priceUsdFoil":null,"priceUsdEtched":null,"pricesAt":0,"method":"IMAGE",""" +
+            """"nameAgrees":null,"finishes":"","starLines":"","finishByHand":null,"colorIdentity":null}"""
+        assertEquals("MAIN", kotlinx.serialization.json.Json.decodeFromString(BackupScan.serializer(), old).board)
     }
 
     @Test

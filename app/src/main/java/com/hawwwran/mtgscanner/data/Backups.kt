@@ -63,7 +63,8 @@ class Backups(
             kind = kind,
             exportedAt = System.currentTimeMillis(),
             decks = keys.values.toList(),
-            scans = cards.map { it.toBackup(it.deckId?.let { id -> keys[id]?.key }, photoEntry(File(it.photoPath))) },
+            // A card added by name has no photo.
+            scans = cards.map { it.toBackup(it.deckId?.let { id -> keys[id]?.key }, if (it.hasPhoto) photoEntry(File(it.photoPath)) else "") },
             settings = settings,
         )
         val files = cards.flatMap { scanFiles(it.photoPath) }.associateBy(::photoEntry)
@@ -145,9 +146,10 @@ class Backups(
                 val intoDeck = (target as? Target.IntoDeck)?.deckId?.takeIf { deckDao.get(it) != null }
                 for (scan in backup.scans) {
                     val deckId = if (target is Target.IntoDeck) intoDeck else scan.deck?.let(deckIds::get)
-                    // A photo the file lacks: the card still comes back, without its picture.
-                    val photo = staged.files[scan.photo] ?: File(photoDir, "${UUID.randomUUID()}.jpg")
-                    scanDao.insert(scan.toEntity(deckId, photo.absolutePath))
+                    // A photo the file lacks: the card still comes back, without its picture. None at
+                    // all: a card added by name.
+                    val photo = if (scan.photo.isEmpty()) "" else (staged.files[scan.photo] ?: File(photoDir, "${UUID.randomUUID()}.jpg")).absolutePath
+                    scanDao.insert(scan.toEntity(deckId, photo))
                 }
                 Imported(if (target is Target.IntoDeck) emptyList() else backup.decks.map { it.name }, backup.scans.size)
             }

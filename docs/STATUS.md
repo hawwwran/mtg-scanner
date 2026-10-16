@@ -98,6 +98,15 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
+- Deck parts and add by name (user, 2026-10-16). A scan is in a deck's main, side or maybe part
+  (DB v4, migrated on the phone: 706 scans kept); the scanner's toggle beside "Into: deck" picks
+  the part new cards go to (none for Unsorted), the deck screen lists the parts apart with
+  counts and totals, the detail screen moves a card, decklists export the parts under their
+  headings, backups keep them. Add by name (search icon on the scanner and each deck): typing
+  narrows the matching cards (thumbnails from Scryfall's image server), the picked one shows
+  big, its printing chip opens the edition sheet, Add puts it in the deck's chosen part and
+  clears the search for the next. Such a card has no photo. Checked on the phone (Lightning
+  Bolt into Unsorted, a Forest into a deck's sideboard; both removed again).
 - Import / export (user, 2026-10-16): a deck's menu exports the deck (a ZIP: `backup.json` with
   every column of its scans, and the photos and crops), its decklist as text ("4 Lightning
   Bolt (M10) 146", Arena / Moxfield) to a file or the clipboard, and imports a deck file's cards

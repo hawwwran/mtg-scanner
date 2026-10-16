@@ -17,8 +17,8 @@ class DeckSummaryTest {
         com.hawwwran.mtgscanner.data.summarize(decks, scans) { it.priceEurOwned }
     private val artifacts = DeckEntity(id = 2, name = "Artifacts", createdAt = 1)
 
-    private fun scan(deck: Long?, identity: String?, eur: Double? = 1.0, finishes: String = "nonfoil,foil", pricesAt: Long = 0) = DeckCard(
-        deckId = deck, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
+    private fun scan(deck: Long?, identity: String?, eur: Double? = 1.0, finishes: String = "nonfoil,foil", pricesAt: Long = 0, board: String = "MAIN") = DeckCard(
+        deckId = deck, board = board, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
         priceEur = eur, priceEurFoil = null, priceUsd = null, priceUsdFoil = null, priceUsdEtched = null,
         finishes = finishes, starLines = "", finishByHand = null,
     )
@@ -54,6 +54,14 @@ class DeckSummaryTest {
         assertEquals(listOf(null, elves, artifacts), noneUnsorted.map { it.deck })
         assertEquals(0, noneUnsorted[0].cards)
         assertNull(noneUnsorted[0].oldestPricesAt)
+    }
+
+    @Test
+    fun `a deck counts its sideboard and maybe cards apart too`() {
+        val s = summarize(listOf(elves), listOf(scan(1, "G"), scan(1, "G", board = "SIDE"), scan(1, "G", board = "SIDE"), scan(1, "G", board = "MAYBE"))).last()
+        assertEquals(4, s.cards)
+        assertEquals(2, s.side)
+        assertEquals(1, s.maybe)
     }
 
     @Test

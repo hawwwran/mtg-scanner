@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
@@ -58,6 +60,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,11 +86,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hawwwran.mtgscanner.ui.compare.ChooseCardDialog
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
+import com.hawwwran.mtgscanner.ui.decks.BoardToggle
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
 import com.hawwwran.mtgscanner.ui.printing.changePrinting
+import com.hawwwran.mtgscanner.ui.printing.currentPrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
+import com.hawwwran.mtgscanner.ui.search.AddByNameDialog
 import kotlinx.coroutines.launch
 
 /**
@@ -137,6 +143,8 @@ fun ScanScreen(
     var comparing by remember { mutableStateOf<Long?>(null) }
     // The likely cards of an unidentified card, by its token.
     var choosing by remember { mutableStateOf<Long?>(null) }
+    var addingByName by remember { mutableStateOf(false) }
+    LaunchedEffect(addingByName) { vm.holdScanning("add by name", addingByName) }
     LaunchedEffect(editing) { vm.holdScanning("edition sheet", editing != null) }
     LaunchedEffect(comparing) { vm.holdScanning("comparison", comparing != null) }
     LaunchedEffect(choosing) { vm.holdScanning("likely cards", choosing != null) }
@@ -205,7 +213,8 @@ fun ScanScreen(
                 ScanHistory(state.recent, onBrowse = { vm.holdScanning("earlier scan", it) }) { scan ->
                     ScanToolbar(
                         scan,
-                        onCompare = { comparing = scan.id },
+                        // Nothing to compare for a card added by name: its printing is what to check.
+                        onCompare = { if (scan.hasPhoto) comparing = scan.id else editing = scan.id },
                         onEdition = { editing = scan.id },
                         onFinish = { vm.nextFinish(scan) },
                         onDelete = { vm.deleteScan(scan.id) },
@@ -215,6 +224,7 @@ fun ScanScreen(
             Controls(
                 state = state,
                 onGallery = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onSearch = { addingByName = true },
                 onTorch = vm::toggleTorch,
                 onZoom = vm::toggleZoom,
                 onPause = vm::togglePause,
@@ -225,7 +235,7 @@ fun ScanScreen(
     }
 
     state.recent.firstOrNull { it.id == editing }?.let { shown ->
-        EditionSheet(shown, onPick = { card ->
+        EditionSheet(shown.currentPrinting, onPick = { card ->
             editing = null
             container.changePrinting(context, shown, card)
         }, onDismiss = { editing = null })
@@ -244,6 +254,7 @@ fun ScanScreen(
             onDismiss = { comparing = null },
         )
     }
+    if (addingByName) AddByNameDialog(container.decks.target.collectAsStateWithLifecycle().value, onDismiss = { addingByName = false })
     val unidentified = state.unidentified
     if (unidentified != null && choosing == unidentified.token) {
         ChooseCardDialog(
@@ -263,27 +274,43 @@ fun ScanScreen(
     }
 }
 
-/** The deck new scans go into; a menu picks another or makes one. Scanning holds meanwhile. */
+/**
+ * The deck new scans go into (a menu picks another or makes one; scanning holds meanwhile) and,
+ * for a deck, its part: main, sideboard or maybe.
+ */
 @Composable
 private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     val container = rememberContainer()
     val target by container.decks.target.collectAsStateWithLifecycle()
-    DeckPicker(
-        current = target,
-        onPick = { container.decks.setTarget(it) },
-        onNewDeck = { name ->
-            container.inBackground(context, "Couldn't create the deck") { container.decks.setTarget(container.decks.create(name)) }
-        },
-        onOpenChange = onOpenChange,
-        onDecksLoaded = { decks -> target?.let { id -> if (decks.none { it.id == id }) container.decks.clearTargetIf(id) } },
-    ) { name, open ->
-        AssistChip(
-            onClick = open,
-            label = { Text("Into: ${name ?: "..."} ▾") },
-            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
+    val board by container.decks.targetBoard.collectAsStateWithLifecycle()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        DeckPicker(
+            current = target,
+            onPick = { container.decks.setTarget(it) },
+            onNewDeck = { name ->
+                container.inBackground(context, "Couldn't create the deck") { container.decks.setTarget(container.decks.create(name)) }
+            },
+            onOpenChange = onOpenChange,
+            onDecksLoaded = { decks -> target?.let { id -> if (decks.none { it.id == id }) container.decks.clearTargetIf(id) } },
+        ) { name, open ->
+            AssistChip(
+                onClick = open,
+                label = { Text("Into: ${name ?: "..."} ▾") },
+                colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)),
+                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            )
+        }
+        // Unsorted isn't a deck: no parts.
+        if (target != null) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
+                BoardToggle(board, container.decks::setTargetBoard, Modifier.height(36.dp))
+            }
+        }
     }
 }
 
@@ -321,6 +348,7 @@ private fun StatusBar(state: ScanUiState, onBack: () -> Unit) {
 private fun Controls(
     state: ScanUiState,
     onGallery: () -> Unit,
+    onSearch: () -> Unit,
     onTorch: () -> Unit,
     onZoom: () -> Unit,
     onPause: () -> Unit,
@@ -331,6 +359,7 @@ private fun Controls(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        FilledTonalIconButton(onClick = onSearch) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
         FilledTonalIconButton(onClick = onGallery, enabled = !state.galleryBusy) {
             if (state.galleryBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else Icon(Icons.Default.PhotoLibrary, contentDescription = "Scan photo from gallery")

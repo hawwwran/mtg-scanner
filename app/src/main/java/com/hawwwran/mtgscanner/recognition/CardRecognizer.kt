@@ -98,6 +98,12 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val
 
     /** Picked by the user: another printing of the card, or another card. */
     MANUAL(byHand = true),
+
+    /** Added by name with the printing the user picked in the edition sheet; no photo. */
+    SEARCH(byHand = true),
+
+    /** Added by name with Scryfall's default printing, which may not be the card in hand; no photo. */
+    SEARCH_DEFAULT,
     ;
 
     /** The printing was read off the card or chosen by the user, not inferred. */

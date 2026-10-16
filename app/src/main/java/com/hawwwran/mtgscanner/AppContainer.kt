@@ -54,10 +54,7 @@ class AppContainer(app: Application) {
     val likelyCards = LikelyCards(recognizer)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
-        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3)
-        // In development the scans are disposable (the user's call, until they keep real data):
-        // a schema change without a migration wipes them instead of crashing.
-        .fallbackToDestructiveMigration(dropAllTables = true)
+        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4)
         .build()
     private val photoDir = File(app.filesDir, "scans")
     val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)

@@ -27,7 +27,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-enum class ScanSource { CAMERA, GALLERY }
+enum class ScanSource { CAMERA, GALLERY, SEARCH }
 
 enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
 
@@ -68,6 +68,7 @@ class ScanRepository(
         starLines: Set<StarLine> = setOfNotNull(found.starLine),
         deckId: Long? = null,
         note: String = "",
+        board: Board = Board.MAIN,
     ): Long {
         val file = withContext(Dispatchers.IO) { savePhoto(photo) }
         val scan = ScanEntity(
@@ -75,18 +76,36 @@ class ScanRepository(
             source = source.name,
             photoPath = file.absolutePath,
             ocrText = reading.ocrText + found.zoomNote + note,
-        ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
+        ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId, board = board.name)
         try {
             return try {
                 dao.insert(scan)
             } catch (e: SQLiteConstraintException) {
                 // The deck was deleted while the card resolved: keep the card, in Unsorted.
                 if (deckId == null) throw e
-                dao.insert(scan.copy(deckId = null))
+                dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
             }
         } catch (e: SQLiteException) {
             withContext(Dispatchers.IO) { file.delete() }
             throw e
+        }
+    }
+
+    /**
+     * A card added by name: no photo ([ScanEntity.photoPath] empty). [printingPicked]: the user
+     * picked [card]'s printing, rather than taking Scryfall's default for the name.
+     */
+    suspend fun addByName(card: ScryfallCard, printingPicked: Boolean, deckId: Long?, board: Board): Long {
+        val method = if (printingPicked) Method.SEARCH else Method.SEARCH_DEFAULT
+        val scan = ScanEntity(createdAt = System.currentTimeMillis(), source = ScanSource.SEARCH.name, photoPath = "", ocrText = "")
+            .withMatch(Resolution.Found(card, method, nameAgrees = null))
+            .copy(deckId = deckId, board = board.name)
+        return try {
+            dao.insert(scan)
+        } catch (e: SQLiteConstraintException) {
+            // The deck was deleted meanwhile: the card goes to Unsorted, as a scan's does.
+            if (deckId == null) throw e
+            dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
         }
     }
 
@@ -174,6 +193,8 @@ class ScanRepository(
         finishPicks.trySend(FinishPick(id, null, onFailure))
     }
 
+    suspend fun setBoard(id: Long, board: Board) = updates.withLock { dao.setBoard(id, board.name) }
+
     /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */
     suspend fun moveToDeck(id: Long, deckId: Long?): Boolean = updates.withLock {
         try {
@@ -258,7 +279,7 @@ class ScanRepository(
                 dao.insert(scan)
             } catch (e: SQLiteConstraintException) {
                 if (scan.deckId == null) throw e
-                dao.insert(scan.copy(deckId = null))
+                dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
             }
         }
     }
@@ -345,8 +366,8 @@ private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
 /** The straightened card cut out of a scan's photo (made on demand, see vision.CardCrops). */
 fun cardCropFile(photoPath: String): File = File(photoPath.removeSuffix(".jpg") + "-card.jpg")
 
-/** Every file a scan keeps: its photo and the card crop. */
-fun scanFiles(photoPath: String): List<File> = listOf(File(photoPath), cardCropFile(photoPath))
+/** Every file a scan keeps: its photo and the card crop; none for a card added by name. */
+fun scanFiles(photoPath: String): List<File> = if (photoPath.isEmpty()) emptyList() else listOf(File(photoPath), cardCropFile(photoPath))
 
 /** What the bottom line zoom read, to keep beside the frame's OCR text (to diagnose its reads). */
 private val Resolution.Found.zoomNote: String get() = zoomText?.let { "\n--- bottom line zoom ---\n$it" }.orEmpty()
