@@ -53,6 +53,8 @@ class ScanRepository(
     /** The scan, if the user picked its card or printing by hand. */
     suspend fun pickedByHand(id: Long): ScanEntity? = dao.get(id)?.takeIf { it.methodEnum == Method.MANUAL }
 
+    suspend fun get(id: Long): ScanEntity? = dao.get(id)
+
     fun observeAll(): Flow<List<ScanEntity>> = dao.observeAll()
 
     fun observe(id: Long): Flow<ScanEntity?> = dao.observe(id)
@@ -116,15 +118,15 @@ class ScanRepository(
     /**
      * The user picked another printing of the scanned card, or another card; photo stays, and
      * the OCR text notes what the recognizer had chosen (to measure it later). Finishes even if
-     * the screen that asked is closed meanwhile. True when it is another card now.
+     * the screen that asked is closed meanwhile.
      */
-    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard): Boolean = withContext(NonCancellable) {
+    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard) = withContext(NonCancellable) {
         picks.withLock { changePrinting(id, card()) }
     }
 
-    private suspend fun changePrinting(id: Long, card: ScryfallCard): Boolean =
+    private suspend fun changePrinting(id: Long, card: ScryfallCard) {
         updates.withLock {
-            val scan = dao.get(id) ?: return@withLock false
+            val scan = dao.get(id) ?: return@withLock
             val otherCard = card.name != scan.name
             val was = (if (otherCard) "card chosen by hand; was ${scan.name} " else "printing chosen by hand; was ") +
                 "${scan.setCode.uppercase()} #${scan.collectorNumber} via ${scan.method}"
@@ -135,8 +137,8 @@ class ScanRepository(
             // The language is the physical card's, read off it; the picked printing may not exist in it.
             val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees))
             dao.update(updated.copy(lang = scan.lang, ocrText = scan.ocrText + note))
-            otherCard
         }
+    }
 
     /** [finish] picks that finish; null steps to the printing's next one, from what is stored. */
     private class FinishPick(val id: Long, val finish: Finish?, val onFailure: (SQLiteException) -> Unit)

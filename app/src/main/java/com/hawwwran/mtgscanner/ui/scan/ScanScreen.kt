@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.util.Size
 import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -49,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -85,14 +89,25 @@ import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import kotlinx.coroutines.launch
 
+/**
+ * [onBack]: to the decks list; [onOpenDeck]: the deck scans go into (null = Unsorted). The view
+ * model belongs to the activity, not this screen: each visit is a new back stack entry, and a
+ * new view model would forget the card under the camera and add it again.
+ */
 @Composable
 fun ScanScreen(
-    onOpenList: () -> Unit,
+    onBack: () -> Unit,
+    onOpenDeck: (Long?) -> Unit,
     onOpenScan: (Long) -> Unit,
-    vm: ScanViewModel = viewModel(),
+    vm: ScanViewModel = viewModel(viewModelStoreOwner = LocalActivity.current as ComponentActivity),
 ) {
     val context = LocalContext.current
+    val container = rememberContainer()
     val state by vm.state.collectAsStateWithLifecycle()
+    DisposableEffect(vm) {
+        vm.shown()
+        onDispose { vm.hidden() }
+    }
     val snackbar = remember { SnackbarHostState() }
     val haptics = LocalHapticFeedback.current
     val tone = remember { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }
@@ -162,7 +177,7 @@ fun ScanScreen(
         }
 
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            StatusBar(state)
+            StatusBar(state, onBack)
             TargetDeckChip { vm.holdScanning("deck menu", it) }
             Spacer(Modifier.weight(1f))
             // The Undo offer is state: it shows for as long as the view model keeps it open
@@ -193,7 +208,7 @@ fun ScanScreen(
                 onTorch = vm::toggleTorch,
                 onZoom = vm::toggleZoom,
                 onPause = vm::togglePause,
-                onList = onOpenList,
+                onDeck = { onOpenDeck(container.decks.target.value) },
             )
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.Center))
@@ -201,16 +216,12 @@ fun ScanScreen(
 
     val shown = state.lastAdded
     if (shown != null && editing == shown.id) {
-        val context = LocalContext.current
-        val container = rememberContainer()
         EditionSheet(shown, onPick = { card ->
             editing = null
             container.changePrinting(context, shown, card)
         }, onDismiss = { editing = null })
     }
     if (shown != null && comparing == shown.id) {
-        val context = LocalContext.current
-        val container = rememberContainer()
         ScanVsOriginalDialog(
             shown,
             onPick = { card ->
@@ -268,29 +279,32 @@ private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun StatusBar(state: ScanUiState) {
+private fun StatusBar(state: ScanUiState, onBack: () -> Unit) {
     val text = when {
         state.paused -> "Paused"
         state.liveReading.isNotEmpty() -> state.liveReading
         else -> "Point at a card: whole card, or close up on the bottom-left line"
     }
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .background(Color.Black.copy(alpha = 0.55f))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(end = 16.dp, top = 4.dp, bottom = 10.dp),
     ) {
-        Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-        if (!state.catalogReady) {
-            Text(
-                "Card list not loaded yet (offline?): bottom-line scanning only",
-                color = Color(0xFFFFC107),
-                style = MaterialTheme.typography.labelMedium,
-            )
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Decks", tint = Color.White) }
+        Column(Modifier.padding(top = 6.dp)) {
+            Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            if (!state.catalogReady) {
+                Text(
+                    "Card list not loaded yet (offline?): bottom-line scanning only",
+                    color = Color(0xFFFFC107),
+                    style = MaterialTheme.typography.labelMedium,
+                )
         }
         val db = state.imageDbSize?.let { "image DB ${"%,d".format(it)} cards" } ?: "no image DB"
         val timing = if (state.frameMs > 0) "${state.frameMs} ms/frame · " else ""
         Text("$timing$db", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
@@ -301,7 +315,7 @@ private fun Controls(
     onTorch: () -> Unit,
     onZoom: () -> Unit,
     onPause: () -> Unit,
-    onList: () -> Unit,
+    onDeck: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(12.dp),
@@ -322,9 +336,9 @@ private fun Controls(
                 contentDescription = if (state.paused) "Resume scanning" else "Pause scanning",
             )
         }
-        BadgedBox(badge = { if (state.scanCount > 0) Badge { Text("${state.scanCount}") } }) {
-            FilledTonalIconButton(onClick = onList) {
-                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Scanned cards")
+        BadgedBox(badge = { if (state.targetCount > 0) Badge { Text("${state.targetCount}") } }) {
+            FilledTonalIconButton(onClick = onDeck) {
+                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Cards in this deck")
             }
         }
     }

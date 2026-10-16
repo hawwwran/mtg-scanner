@@ -57,7 +57,28 @@ class RepeatGuard {
         last = Entry(scanId, cardId, name, epoch, method.printingRank)
     }
 
-    private companion object {
-        val MAX_RANK = Method.COLLECTOR_LINE.printingRank
+    companion object {
+        private val MAX_RANK = Method.COLLECTOR_LINE.printingRank
+
+        /**
+         * Whether a read that [decide] makes an [Decision.Upgrade] of an [earlier] add, naming
+         * another printing, is another copy of the card instead: two Forests swapped under the
+         * camera without a gap stay one presence, and the second one overwrote the first. Only
+         * when both photos tell: the earlier add's photo is nearer its own printing than the new
+         * one by [earlierPhotoGap] bits, and the new frame nearer the new printing by
+         * [frameGap] (null: the picture can't tell). A misread corrected by the new read fails
+         * that, its photo shows the new printing's art. A printing the earlier add only guessed
+         * says nothing about its photo, so it is corrected.
+         */
+        fun isAnotherCopy(earlier: Method, earlierPhotoGap: Int?, frameGap: Int?): Boolean =
+            (earlier.exactPrinting || earlier.byPicture) &&
+                earlierPhotoGap != null && earlierPhotoGap > OTHER_ART_BITS &&
+                frameGap != null && frameGap > OTHER_ART_BITS
+
+        /**
+         * Same-art reprints are 0-9 bits apart, the same art in another frame (a retro or
+         * showcase reprint) 30+, new art 100+ (VisualIndex.TIE_SLACK's measurements).
+         */
+        const val OTHER_ART_BITS = 60
     }
 }

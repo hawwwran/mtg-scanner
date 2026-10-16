@@ -22,38 +22,40 @@ class DeckSummaryTest {
     @Test
     fun `colors are the union of identities in WUBRG order`() {
         val summary = summarize(listOf(elves), listOf(scan(1, "G"), scan(1, "WG"), scan(1, "BG"), scan(1, "")))
-        assertEquals("WBG", summary.single().colors)
-        assertFalse(summary.single().colorless)
+        assertEquals("WBG", summary.last().colors)
+        assertFalse(summary.last().colorless)
     }
 
     @Test
     fun `a deck of colorless cards is colorless, one still unknown is not yet`() {
-        assertTrue(summarize(listOf(artifacts), listOf(scan(2, ""), scan(2, ""))).single().colorless)
-        assertFalse(summarize(listOf(artifacts), listOf(scan(2, ""), scan(2, null))).single().colorless)
+        assertTrue(summarize(listOf(artifacts), listOf(scan(2, ""), scan(2, ""))).last().colorless)
+        assertFalse(summarize(listOf(artifacts), listOf(scan(2, ""), scan(2, null))).last().colorless)
     }
 
     @Test
     fun `price sums owned finishes and counts cards without a EUR price`() {
         val etched = scan(1, "G", eur = null, finishes = "etched")
-        val s = summarize(listOf(elves), listOf(scan(1, "G", eur = 2.5), scan(1, "G", eur = 0.5), etched)).single()
+        val s = summarize(listOf(elves), listOf(scan(1, "G", eur = 2.5), scan(1, "G", eur = 0.5), etched)).last()
         assertEquals(3, s.cards)
         assertEquals(3.0, s.priceEur, 1e-9)
         assertEquals(1, s.unpriced)
     }
 
     @Test
-    fun `unsorted comes first and only with cards, empty decks still list`() {
+    fun `unsorted comes first, also empty, and empty decks still list`() {
         val rows = summarize(listOf(elves, artifacts), listOf(scan(null, "R"), scan(1, "G")))
-        assertNull(rows[0].deck)
         assertEquals(listOf(null, elves, artifacts), rows.map { it.deck })
         assertEquals(0, rows[2].cards)
-        assertEquals(listOf(elves, artifacts), summarize(listOf(elves, artifacts), listOf(scan(1, "G"))).map { it.deck })
+        val noneUnsorted = summarize(listOf(elves, artifacts), listOf(scan(1, "G")))
+        assertEquals(listOf(null, elves, artifacts), noneUnsorted.map { it.deck })
+        assertEquals(0, noneUnsorted[0].cards)
+        assertNull(noneUnsorted[0].oldestPricesAt)
     }
 
     @Test
     fun `a deck's prices are as old as its oldest`() {
-        assertEquals(100L, summarize(listOf(elves), listOf(scan(1, "G", pricesAt = 300), scan(1, "G", pricesAt = 100))).single().oldestPricesAt)
-        assertNull(summarize(listOf(elves), emptyList()).single().oldestPricesAt)
+        assertEquals(100L, summarize(listOf(elves), listOf(scan(1, "G", pricesAt = 300), scan(1, "G", pricesAt = 100))).last().oldestPricesAt)
+        assertNull(summarize(listOf(elves), emptyList()).last().oldestPricesAt)
     }
 
     @Test

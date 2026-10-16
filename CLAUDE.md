@@ -76,8 +76,13 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   only through `ScanRepository`, under its lock (upgrade and changePrinting write whole rows),
   including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
   `/cards/collection` (75 ids per request); `pricesAt` says when a scan's prices were fetched.
+- Navigation (`MainActivity`): the decks list is the start; every way into the scanner pops
+  back to the decks list first, so back from the scanner is the list.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
-  throttles frames) and `ScanViewModel`.
+  throttles frames) and `ScanViewModel`, which belongs to the activity: each scanner visit is
+  a new back stack entry, and a view model per visit forgot the card under the camera and
+  added it again. Back within 60 s the card in view is still the one scanned; after longer
+  it may be another copy (`ScanVoter.forget`).
   After each add `ScanToolbar` shows the scan for quick edits (finish step, edition sheet,
   delete with Undo: the row goes at once, the photo when the view model's Undo offer runs out;
   files left by a killed app are swept at launch); the scanner holds
@@ -91,7 +96,10 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - `ui/printing`: `EditionSheet` (pick a printing edition first; also the detail screen's
   "Change printing"), `SetIcon`, printing list loading. `ui/compare`: the scan vs original
   slider; `vision/CardCrops` cuts the card out of the stored photo (picture match restricted to
-  the scan's card) and keeps `<photo>-card.jpg` next to it. `ui/decks` (deck list, a deck's cards, `DeckPicker`), `ui/detail`: Compose screens.
+  the scan's card) and keeps `<photo>-card.jpg` next to it. `ui/decks` (deck list, a deck's cards with the sort bar and swipe-to-delete, `DeckPicker`), `ui/detail`: Compose screens.
+  A swipe-to-delete row uses a plain `remember`ed `SwipeToDismissBoxState`:
+  `rememberSwipeToDismissBoxState` is saved per list key, and a row brought back by Undo (same
+  id) came back swiped and was deleted again at once.
   Work that must outlive a screen (refresh, deck changes, deletes) runs through
   `AppContainer.inBackground`.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and
@@ -139,7 +147,11 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   margin). The number is the majority over the frames pooled before the add; a number read
   only after the add doesn't re-vote (tried: the tiny, intermittent read made voting fragile).
   `Method.printingRank` orders how directly a printing was read, and `RepeatGuard` lets a more
-  direct read correct the last add. A printing the user picked on the detail screen
+  direct read correct the last add, unless both photos show their own printing's art, the last
+  add's (read, picked or chosen by picture) and the new frame's (`isAnotherCopy`): two Forests
+  swapped without a gap are one presence, and the second overwrote the first. A misread
+  corrected by the new read fails that test (its photo shows the new printing's art), and no
+  verdict means a correction. A printing the user picked on the detail screen
   (`Method.MANUAL`, "Change printing") counts as exact and is never overwritten by a re-read.
 - Foil: a scan stores the evidence, not the result: the printing's `finishes`, the bottom lines
   read with the ★ (`starLines`; "*" doesn't count, OCR reads the plain bullet that way) and

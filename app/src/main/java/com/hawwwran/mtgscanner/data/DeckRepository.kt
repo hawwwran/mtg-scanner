@@ -32,11 +32,13 @@ data class DeckSummary(
     val oldestPricesAt: Long?,
 )
 
-/** Unsorted first when it holds cards, then the decks newest first, empty ones included. */
+/**
+ * Unsorted first, also when empty (its row opens the scanner into it), then the decks newest
+ * first, empty ones included.
+ */
 fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>): List<DeckSummary> {
     val byDeck = scans.groupBy { it.deckId }
-    val unsorted = byDeck[null]?.let { summary(null, it) }
-    return listOfNotNull(unsorted) + decks.map { summary(it, byDeck[it.id].orEmpty()) }
+    return listOf(summary(null, byDeck[null].orEmpty())) + decks.map { summary(it, byDeck[it.id].orEmpty()) }
 }
 
 private fun summary(deck: DeckEntity?, scans: List<DeckCard>): DeckSummary {
@@ -55,7 +57,7 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>): DeckSummary {
 /** Color letters in the usual WUBRG order, each once; anything else dropped. */
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
-/** [prefs] keeps the scanner's target deck across restarts. */
+/** [prefs] keeps the scanner's target deck and the cards' sort order across restarts. */
 class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences) {
     private val decks = db.decks()
     private val scans = db.scans()
@@ -64,6 +66,24 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
 
     /** The deck the scanner adds to; null = Unsorted. */
     val target: StateFlow<Long?> = _target
+
+    private val _sort = MutableStateFlow(
+        DeckSort(
+            SortKey.entries.firstOrNull { it.name == prefs.getString(SORT_KEY, null) } ?: SortKey.ADDED,
+            prefs.getBoolean(SORT_ASCENDING, false),
+        ),
+    )
+
+    /** How every deck's cards are listed. */
+    val sort: StateFlow<DeckSort> = _sort
+
+    fun setSort(sort: DeckSort) {
+        _sort.value = sort
+        prefs.edit {
+            putString(SORT_KEY, sort.key.name)
+            putBoolean(SORT_ASCENDING, sort.ascending)
+        }
+    }
 
     /** The flow and the stored value change together: the UI and background checks both set it. */
     @Synchronized
@@ -95,6 +115,8 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
     /** [deckId] null = Unsorted. */
     fun observeScans(deckId: Long?): Flow<List<ScanEntity>> = scans.observeInDeck(deckId)
 
+    fun observeCount(deckId: Long?): Flow<Int> = scans.observeCountInDeck(deckId)
+
     suspend fun create(name: String): Long = decks.insert(DeckEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
 
     suspend fun rename(id: Long, name: String) = decks.rename(id, name.trim())
@@ -114,6 +136,8 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
 
     private companion object {
         const val TARGET_KEY = "target_deck"
+        const val SORT_KEY = "sort_key"
+        const val SORT_ASCENDING = "sort_ascending"
     }
 }
 

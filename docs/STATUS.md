@@ -72,6 +72,13 @@ Last updated: 2026-10-16
 
 ## In progress
 
+- Decks-first navigation, deck sort, swipe-to-delete with Undo, cropped "Your scan", Unsorted
+  with a camera (user, 2026-10-16; `docs/plans/decks-and-scan-toolbar.md`, "Changes after
+  use"). Checked on the phone. Found while testing: Undo brought a row back already swiped,
+  so it was deleted again (5 Green test cards lost before the fix: Weather the Storm STA 58,
+  since rescanned, Elephant Guide EMA 163, Savage Swipe MH1 178 twice, Forest CMA 313), and
+  each scanner visit re-added the card under the box (the view model is the activity's now).
+
 - Likely cards (user, 2026-10-16; `docs/plans/likely-cards.md`): the scan vs original view
   (toolbar image or name, detail screen) lists the other cards recognition weighed (titles
   read, set line, the picture's nearest cards) with the printings the picture ranked close; a
@@ -84,6 +91,13 @@ Last updated: 2026-10-16
   read as the card "Wizards of the _____" (fixed), and the toolbar's text was black in dark
   mode (fixed). Open: a second unreadable card swapped in without a text-free moment gets no
   bar of its own (plan, Known limits).
+- Another copy, not a correction (user, 2026-10-16): two Forests swapped under the box were one
+  presence; the second's bottom line (DDU 31) "upgraded" the first's zoomed read (HOU 189), so
+  one scan held the second's printing and the first's photo. An upgrade to another printing,
+  when the earlier one was read, picked or chosen by picture, is another copy if both photos
+  show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
+  being corrected fails that, and without a verdict it is a correction as before.
+  Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
 - A fresh app start re-adds a card already under the box (the repeat guard doesn't outlive
   the process).
 

@@ -1,5 +1,8 @@
 package com.hawwwran.mtgscanner.ui.decks
 
+import android.database.sqlite.SQLiteException
+import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,26 +14,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,11 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.hawwwran.mtgscanner.data.PriceTotals
+import com.hawwwran.mtgscanner.data.DeckSort
 import com.hawwwran.mtgscanner.data.Finish
+import com.hawwwran.mtgscanner.data.PriceTotals
+import com.hawwwran.mtgscanner.data.SortKey
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
+import com.hawwwran.mtgscanner.data.sortScans
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatEur
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
@@ -54,13 +74,14 @@ import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
+import java.io.File
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import java.io.File
 
 /**
- * The cards of one deck ([deckId] null = Unsorted, scans in no deck), newest first, one row per
- * physical card. [onScanInto] opens the scanner with this deck as the target.
+ * The cards of one deck ([deckId] null = Unsorted, scans in no deck), one row per physical card,
+ * in the order the sort bar picks. A card swiped away is deleted with an Undo offer.
+ * [onScanInto] opens the scanner with this deck as the target.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,55 +94,88 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val scansFlow = remember(deckId) { decks.observeScans(deckId) }
     // Null until the first read, so the empty state doesn't flash.
     val loaded by scansFlow.collectAsStateWithLifecycle(initialValue = null)
-    val scans = loaded.orEmpty()
+    val sort by decks.sort.collectAsStateWithLifecycle()
+    val scans = remember(loaded, sort) { sortScans(loaded.orEmpty(), sort) }
     val totals = remember(scans) { PriceTotals(scans) }
     val now by rememberNow()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
+
+    /**
+     * A swiped-away card: the row goes at once, its photo when the Undo offer ends unused (a newer
+     * delete ends it, so does leaving the screen). False when it couldn't be deleted.
+     */
+    suspend fun deleteWithUndo(scan: ScanEntity): Boolean {
+        val removed = try {
+            container.scans.remove(scan.id)
+        } catch (e: SQLiteException) {
+            Toast.makeText(context, "Couldn't delete: ${e.message}", Toast.LENGTH_LONG).show()
+            null
+        } ?: return false
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            var restoring = false
+            try {
+                val result = snackbar.showSnackbar("Deleted ${removed.name}", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed) {
+                    restoring = true
+                    // A failed restore leaves the files to the launch sweep.
+                    container.inBackground(context, "Couldn't restore ${removed.name}") { container.scans.restore(removed) }
+                }
+            } finally {
+                if (!restoring) container.appScope.launch { container.scans.discardFiles(removed) }
+            }
+        }
+        return true
+    }
+
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column(Modifier.clickable(enabled = deck != null) { renaming = true }) {
-                        Text(if (deckId == null) "Unsorted" else deck?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (loaded != null) {
-                            Text(
-                                "${count(scans.size, "card")} · ${formatEur(totals.eur)}" +
-                                    (if (totals.unpriced > 0) " (+${totals.unpriced} without €)" else "") +
-                                    (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                },
-                actions = {
-                    if (refreshing) {
-                        CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        IconButton(onClick = {
-                            refreshing = true
-                            val ids = scans.map { it.scryfallId }
-                            val done = container.inBackground(context, "Couldn't refresh prices") { container.scans.refreshPrices(ids) }
-                            scope.launch {
-                                val n = done.await()
-                                refreshing = false
-                                if (n != null) snackbar.showSnackbar("Prices updated (${count(n, "printing")})")
+            Column {
+                TopAppBar(
+                    title = {
+                        Column(Modifier.clickable(enabled = deck != null) { renaming = true }) {
+                            Text(if (deckId == null) "Unsorted" else deck?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (loaded != null) {
+                                Text(
+                                    "${count(scans.size, "card")} · ${formatEur(totals.eur)}" +
+                                        (if (totals.unpriced > 0) " (+${totals.unpriced} without €)" else "") +
+                                        (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                        }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
-                    }
-                    IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
-                    if (deckId != null) DeckMenuButton(onRename = { renaming = true }, onDelete = { deleting = true })
-                },
-            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    },
+                    actions = {
+                        if (refreshing) {
+                            CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                        } else {
+                            IconButton(onClick = {
+                                refreshing = true
+                                val ids = scans.map { it.scryfallId }
+                                val done = container.inBackground(context, "Couldn't refresh prices") { container.scans.refreshPrices(ids) }
+                                scope.launch {
+                                    val n = done.await()
+                                    refreshing = false
+                                    if (n != null) snackbar.showSnackbar("Prices updated (${count(n, "printing")})")
+                                }
+                            }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
+                        }
+                        IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
+                        if (deckId != null) DeckMenuButton(onRename = { renaming = true }, onDelete = { deleting = true })
+                    },
+                )
+                if (scans.size > 1) SortBar(sort, onTap = { decks.setSort(sort.tapped(it)) })
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
@@ -131,9 +185,21 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                 Text("No cards here yet")
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            // A new order starts at its top; the list would otherwise stay on the card it showed.
+            // Only a new one: coming back from a card keeps the place in the list.
+            val listState = rememberLazyListState()
+            var orderShown by rememberSaveable { mutableStateOf(sort.toString()) }
+            LaunchedEffect(sort) {
+                if (sort.toString() != orderShown) {
+                    orderShown = sort.toString()
+                    listState.scrollToItem(0)
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
                 itemsIndexed(scans, key = { _, scan -> scan.id }) { i, scan ->
-                    ScanRow(scan, totals.owned[i], now, onClick = { onOpenScan(scan.id) })
+                    SwipeToDelete(onDelete = { deleteWithUndo(scan) }) {
+                        ScanRow(scan, totals.owned[i], now, onClick = { onOpenScan(scan.id) })
+                    }
                     HorizontalDivider()
                 }
             }
@@ -147,15 +213,19 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
 
 @Composable
 private fun ScanRow(scan: ScanEntity, finish: Finish, now: Long, onClick: () -> Unit) {
+    val crops = rememberContainer().crops
+    // The card cut out of the photo, made while the row is shown and kept; the photo meanwhile.
+    val made = remember(scan.photoPath, scan.name) { crops.existing(scan) }
+    val crop by produceState(made, scan.photoPath, scan.name) { value = crops.cropWhileShown(scan) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         AsyncImage(
-            model = File(scan.photoPath),
+            model = crop ?: File(scan.photoPath),
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = if (crop != null) ContentScale.Fit else ContentScale.Crop,
             modifier = Modifier.size(48.dp, 64.dp).clip(RoundedCornerShape(4.dp)),
         )
         AsyncImage(
@@ -185,3 +255,58 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, now: Long, onClick: () -> 
         }
     }
 }
+
+/** Added / Name / Price; the current one shows its direction, and tapping it again flips that. */
+@Composable
+private fun SortBar(sort: DeckSort, onTap: (SortKey) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(SortKey.ADDED to "Added", SortKey.NAME to "Name", SortKey.PRICE to "Price").forEach { (key, label) ->
+            val current = key == sort.key
+            FilterChip(
+                selected = current,
+                onClick = { onTap(key) },
+                label = { Text(label) },
+                trailingIcon = if (current) {
+                    {
+                        Icon(
+                            if (sort.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                            contentDescription = if (sort.ascending) "ascending" else "descending",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+}
+
+/** Swiped either way, [content] uncovers red with a trash icon; [onDelete] false puts it back. */
+@Composable
+private fun SwipeToDelete(onDelete: suspend () -> Boolean, content: @Composable () -> Unit) {
+    // Not rememberSwipeToDismissBoxState: that one is saved per list key, so a row brought back
+    // by Undo (same id) came back swiped and was deleted again at once.
+    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
+    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
+    val scope = rememberCoroutineScope()
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            val direction = state.dismissDirection
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(horizontal = 24.dp),
+                    contentAlignment = if (direction == SwipeToDismissBoxValue.EndToStart) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onError)
+                }
+            }
+        },
+        onDismiss = { scope.launch { if (!onDelete()) state.reset() } },
+    ) {
+        // Opaque, or the red would show through the row.
+        Box(Modifier.background(MaterialTheme.colorScheme.background)) { content() }
+    }
+}
+

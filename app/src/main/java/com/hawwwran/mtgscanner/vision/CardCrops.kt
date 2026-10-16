@@ -51,13 +51,26 @@ class CardCrops(private val visual: VisualDatabase, private val scope: Coroutine
 
     /** The crop, or null without the image database or when the photo shows no card it can find. */
     suspend fun cropOf(scan: ScanEntity): File? {
-        cardCropFile(scan.photoPath).takeIf { it.exists() }?.let { return it }
+        existing(scan)?.let { return it }
         // make() catches what it expects; anything else is a bug and surfaces at await.
         val key = scan.key
         val job = making.computeIfAbsent(key) {
             scope.async(oneAtATime) { make(scan).also { making.remove(key) } }
         }
         return job.await()
+    }
+
+    /** The crop when it was already made, without making it. */
+    fun existing(scan: ScanEntity): File? = cardCropFile(scan.photoPath).takeIf { it.exists() }
+
+    /**
+     * Like [cropOf], for a list row: given up when the caller is cancelled before its turn (the
+     * row scrolled away), so scrolling a long deck doesn't queue a crop for every card passed.
+     */
+    suspend fun cropWhileShown(scan: ScanEntity): File? {
+        existing(scan)?.let { return it }
+        // On the same single thread as cropOf's: make() finds a crop another call just made.
+        return withContext(oneAtATime) { make(scan) }
     }
 
     private suspend fun make(scan: ScanEntity): File? {

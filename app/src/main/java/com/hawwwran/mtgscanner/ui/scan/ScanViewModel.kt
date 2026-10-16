@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.SystemClock
@@ -19,6 +20,7 @@ import com.hawwwran.mtgscanner.data.UpgradeResult
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.decodeForScan
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
+import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.CardChoice
 import com.hawwwran.mtgscanner.recognition.DetailsPool
@@ -35,12 +37,14 @@ import com.hawwwran.mtgscanner.recognition.StarLine
 import com.hawwwran.mtgscanner.recognition.StarTracker
 import com.hawwwran.mtgscanner.ui.printing.inLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -64,7 +68,8 @@ data class ScanUiState(
     val undo: UndoOffer? = null,
     /** A card in view the scanner couldn't identify; shown instead of the toolbar until picked, dismissed or replaced. */
     val unidentified: Unidentified? = null,
-    val scanCount: Int = 0,
+    /** Cards in the deck the scanner adds to. */
+    val targetCount: Int = 0,
     val galleryBusy: Boolean = false,
     /** OCR + matching time of the last camera frame; shown so slow devices are obvious. */
     val frameMs: Long = 0,
@@ -86,6 +91,7 @@ sealed interface ScanEvent {
     data class Message(val text: String) : ScanEvent
 }
 
+@OptIn(ExperimentalCoroutinesApi::class) // flatMapLatest
 class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private val container = (app as MtgScannerApp).container
@@ -128,7 +134,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             container.visual.index.collect { index -> _state.update { it.copy(imageDbSize = index?.size) } }
         }
         viewModelScope.launch {
-            scans.observeAll().collect { list -> _state.update { it.copy(scanCount = list.size) } }
+            container.decks.target.flatMapLatest { container.decks.observeCount(it) }
+                .collect { n -> _state.update { it.copy(targetCount = n) } }
         }
     }
 
@@ -153,6 +160,33 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             stall.resumed(now)
         }
         analyzer.enabled = enabled
+    }
+
+    /** When the scanner screen last went; null while it is shown. Main thread only. */
+    private var hiddenAt: Long? = null
+
+    /**
+     * The scanner screen is back. After a short look elsewhere (the deck, a card) the card under
+     * the camera is still the one scanned; after longer it may be another copy of it.
+     */
+    fun shown() {
+        val now = SystemClock.elapsedRealtime()
+        val away = hiddenAt?.let { now - it }
+        hiddenAt = null
+        if (away != null && away > SAME_CARD_AWAY_MS) {
+            voter.forget()
+            stall.reset()
+        } else {
+            voter.resumed(now)
+            stall.resumed(now)
+        }
+    }
+
+    /** The scanner screen went: whatever held scanning went with it. */
+    fun hidden() {
+        hiddenAt = SystemClock.elapsedRealtime()
+        holders.clear()
+        analyzer.enabled = !_state.value.paused
     }
 
     fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
@@ -233,10 +267,13 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         // this presence (a Skip below) gets it like any frame's.
                         result.starLine?.let { noteStar(it, epoch) }
                         val lines = starLines + stars.linesOf(epoch) + setOfNotNull(result.starLine)
+                        // Before the lock: it may take a picture match.
+                        val copyOf = anotherCopyOf(card, result.method, epoch, frame)
                         // Locked so two resolutions finishing together can't both decide "Add"
                         // before either is recorded.
                         val (id, upgraded, missedStars) = addLock.withLock {
-                            val decision = repeatGuard.decide(card.id, card.name, result.method, epoch)
+                            val decided = repeatGuard.decide(card.id, card.name, result.method, epoch)
+                            val decision = if (copyOf != null && decided == RepeatGuard.Decision.Upgrade(copyOf)) RepeatGuard.Decision.Add else decided
                             if (decision == RepeatGuard.Decision.Skip) return@launch
                             if (decision == RepeatGuard.Decision.Add && correctedTo(card, epoch)) return@launch
                             val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
@@ -260,6 +297,32 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 _events.emit(ScanEvent.Message("Lookup failed (${e.message}). Show the card again to retry."))
             }
         }
+    }
+
+    /**
+     * The scan this read would upgrade, when [card] is rather another copy of its card
+     * ([RepeatGuard.isAnotherCopy]); null to go by the guard's decision.
+     */
+    private suspend fun anotherCopyOf(card: ScryfallCard, method: Method, epoch: Int, frame: Bitmap): Long? {
+        val upgrade = repeatGuard.decide(card.id, card.name, method, epoch) as? RepeatGuard.Decision.Upgrade ?: return null
+        val earlier = scans.get(upgrade.scanId) ?: return null
+        if (earlier.scryfallId == card.id) return null
+        val earlierMethod = earlier.methodEnum ?: return null
+        if (!earlierMethod.exactPrinting && !earlierMethod.byPicture) return null // a guess: corrected, no picture needed
+        val before = earlier.setCode to earlier.collectorNumber
+        val now = card.set to card.collectorNumber
+        // The frame first: when it doesn't show other art, the earlier photo needn't be looked at.
+        val frameGap = recognizer.pictureGap(frame, card.name, from = before, to = now)
+        val photoGap = if (frameGap != null && frameGap > RepeatGuard.OTHER_ART_BITS) {
+            val photo = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(earlier.photoPath) }
+            photo?.let { recognizer.pictureGap(it, card.name, from = now, to = before) }
+        } else {
+            null
+        }
+        val copy = RepeatGuard.isAnotherCopy(earlierMethod, photoGap, frameGap)
+        Log.d(TAG, "${now.first}/${now.second} after ${before.first}/${before.second} via $earlierMethod (frame $frameGap, " +
+            "earlier photo $photoGap bits): ${if (copy) "another copy" else "a correction"}")
+        return upgrade.scanId.takeIf { copy }
     }
 
     /**
@@ -506,6 +569,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val TAG = "ScanViewModel"
         const val ZOOM_KEY = "zoom"
+
+        /** Away from the scanner up to this long, the card in view still counts as the one scanned. */
+        const val SAME_CARD_AWAY_MS = 60_000L
     }
 }
 

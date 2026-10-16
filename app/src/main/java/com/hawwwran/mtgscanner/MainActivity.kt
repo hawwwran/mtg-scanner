@@ -29,30 +29,38 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNavigation() {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = "scan") {
-        composable("scan") {
-            ScanScreen(
-                onOpenList = { nav.navigate("decks") },
-                onOpenScan = { id -> nav.navigate("scans/$id") },
-            )
+    val decks = rememberContainer().decks
+    // Back from the scanner is the decks list, however it was reached (a deck's camera button,
+    // Unsorted's, the list's own), and a deck opened from the scanner returns to it.
+    val openScanner = { deckId: Long? ->
+        decks.setTarget(deckId)
+        nav.navigate("scan") {
+            popUpTo("decks")
+            launchSingleTop = true
         }
+    }
+    NavHost(nav, startDestination = "decks") {
         composable("decks") {
             DecksScreen(
+                onOpenDeck = { deckId -> nav.navigate("decks/${deckId ?: UNSORTED_ID}") },
+                onScanInto = openScanner,
+                onScan = { openScanner(decks.target.value) },
+            )
+        }
+        composable("scan") {
+            ScanScreen(
                 onBack = { nav.popBackStack() },
                 onOpenDeck = { deckId -> nav.navigate("decks/${deckId ?: UNSORTED_ID}") },
+                onOpenScan = { id -> nav.navigate("scans/$id") },
             )
         }
         composable("decks/{deckId}", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
             val deckId = entry.arguments!!.getLong("deckId").takeIf { it != UNSORTED_ID }
-            val decks = rememberContainer().decks
             DeckScreen(
                 deckId = deckId,
                 onBack = { nav.popBackStack() },
                 onOpenScan = { id -> nav.navigate("scans/$id") },
-                onScanInto = {
-                    decks.setTarget(deckId)
-                    nav.popBackStack("scan", inclusive = false)
-                },
+                onScanInto = { openScanner(deckId) },
             )
         }
         composable("scans/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->

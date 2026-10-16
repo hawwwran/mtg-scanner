@@ -205,6 +205,30 @@ class CardRecognizer(
         return Choices(choices, looks?.crop)
     }
 
+    /**
+     * How many bits the card in [photo] is nearer printing [to] than printing [from], both of
+     * [name] (set and collector number each). Null when the picture can't tell: no image
+     * database, no card found or placed, a printing the database lacks, or a failure.
+     */
+    suspend fun pictureGap(photo: Bitmap, name: String, from: Pair<String, String>, to: Pair<String, String>): Int? {
+        val index = visual.index.value ?: return null
+        val printings = try {
+            withContext(Dispatchers.Default) { VisualMatcher(index).printingsOf(photo, name) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide, like pictureOf: without a verdict the text's rules decide.
+            Log.w(TAG, "Picture check failed", e)
+            null
+        } ?: return null
+        if (printings.first().distance > VisualMatcher.MAX_DISTANCE) return null
+        fun distanceTo(p: Pair<String, String>) =
+            printings.firstOrNull { it.setCode == p.first && sameCollectorNumber(it.collectorNumber, p.second) }?.distance
+        val gap = (distanceTo(from) ?: return null) - (distanceTo(to) ?: return null)
+        Log.d(TAG, "Picture of $name: ${to.first}/${to.second} nearer than ${from.first}/${from.second} by $gap bits")
+        return gap
+    }
+
     /** Best effort, like [pictureOf]: null without the image database or on failure, and the text's cards still stand. */
     private suspend fun lookalikes(photo: Bitmap, names: List<String>, withCrop: Boolean): VisualMatcher.Lookalikes? {
         val index = visual.index.value ?: return null

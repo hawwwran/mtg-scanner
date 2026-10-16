@@ -31,6 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -104,7 +105,10 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LabeledImage("Your scan", File(s.photoPath), Modifier.weight(1f)) { comparing = true }
+                // The card cut out and straightened, as the comparison shows it; the photo until it's made.
+                val made = remember(s.photoPath, s.name) { container.crops.existing(s) }
+                val crop by produceState(made, s.photoPath, s.name) { value = container.crops.cropOf(s) }
+                LabeledImage("Your scan", crop ?: File(s.photoPath), Modifier.weight(1f)) { comparing = true }
                 LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { comparing = true }
             }
             val owned = s.finish

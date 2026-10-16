@@ -128,6 +128,18 @@ class ScanVoter(
         return winner
     }
 
+    /** The scanner was away long enough that the card in view may be another: the next one is a new card. */
+    @Synchronized
+    fun forget() {
+        if (accepted != null) presenceEpoch++
+        accepted = null
+        acceptedSet = null
+        adopted = false
+        candidate = null
+        count = 0
+        lastSeenAt = Long.MIN_VALUE
+    }
+
     /** Frames come again after scanning was held (a picker open over the card): the time without frames isn't the card gone. */
     @Synchronized
     fun resumed(nowMs: Long) {

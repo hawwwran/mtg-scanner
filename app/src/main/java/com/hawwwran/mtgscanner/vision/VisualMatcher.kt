@@ -71,16 +71,9 @@ class VisualMatcher(private val index: VisualIndex) {
         val start = detect(rgb, null, null) ?: return@matScope null
         val found = align(rgb, start, null, null)
         val nearest = index.nearestNames(found.hashes, k)
-        // The crop aligned toward the picture's own best card fits that card better than the
-        // rest: each card's printings are scored against the crop as detected too, nearer one kept.
-        val crops = listOf(found.hashes, start.hashes).distinct()
+        // The crop is aligned toward the picture's own best card: scored against both.
         val printings = (nearest.map { it.name } + names).distinct()
-            .associateWith { name ->
-                crops.flatMap { index.printingsBy(it, name) }
-                    .groupBy { it.scryfallId }
-                    .map { (_, hits) -> hits.minBy { it.distance } }
-                    .sortedBy { it.distance }
-            }
+            .associateWith { printingsAgainst(listOf(found.hashes, start.hashes), it) }
             .filterValues { it.isNotEmpty() }
         val crop = if (withCrop) {
             val card = CardDetector.warpTo(rgb, found.quad, CROP_W, CROP_H).tracked()
@@ -91,6 +84,29 @@ class VisualMatcher(private val index: VisualIndex) {
         }
         Lookalikes(nearest, printings, crop)
     }
+
+    /**
+     * [name]'s printings, nearest the card in [photo] first (found and aligned among that card's
+     * printings); null when the index lacks the name or no card was found.
+     */
+    fun printingsOf(photo: Bitmap, name: String): List<VisualHit>? = matScope {
+        if (!index.has(name)) return@matScope null
+        val rgb = rgbOf(photo)?.tracked() ?: throw IllegalStateException("Photo couldn't be converted (memory)")
+        val start = detect(rgb, name, null) ?: return@matScope null
+        printingsAgainst(listOf(align(rgb, start, name, null).hashes, start.hashes), name)
+    }
+
+    /**
+     * [name]'s printings nearest first, each at its distance to the nearer of [crops]: a crop
+     * aligned toward one printing fits it better than the rest, and the crop as detected keeps
+     * that from passing for a difference between printings.
+     */
+    private fun printingsAgainst(crops: List<CardHashes>, name: String): List<VisualHit> =
+        crops.distinct()
+            .flatMap { index.printingsBy(it, name) }
+            .groupBy { it.scryfallId }
+            .map { (_, hits) -> hits.minBy { it.distance } }
+            .sortedBy { it.distance }
 
     /** The best candidate quad: the fast detectors, GrabCut when they aren't convincing, then aligned. */
     private fun find(rgb: Mat, name: String?, set: String?): Candidate? = detect(rgb, name, set)?.let { align(rgb, it, name, set) }

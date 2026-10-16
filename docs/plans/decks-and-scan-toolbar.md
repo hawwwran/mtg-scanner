@@ -192,6 +192,20 @@ delete from the toolbar and undo, deck list shows colors and the combined price.
 4. One row per physical card. Later, a setting "collapse cards in deck" (not now).
 5. Editions newest first.
 
+## Changes after use (user, 2026-10-16)
+
+- The app opens on the decks list. The scanner has a back arrow (to the decks list, however it
+  was reached) and its bottom-right button opens the deck it scans into, badged with that
+  deck's count. The decks list's top bar has a camera (scan into the current target).
+- Unsorted is always listed, tinted, with an inbox icon and a camera button (scan into it) where
+  a deck has its menu.
+- A deck's cards sort by Added / Name / Price (`DeckSort`, one order for every deck, kept in
+  prefs); tapping the current key flips its direction; cards without a EUR price go last.
+- A card swiped away in a deck is deleted with an Undo snackbar; its photo goes when the offer
+  ends unused (a newer delete or leaving the screen ends it).
+- "Your scan" on the detail screen and in the deck rows is the card cut out and straightened
+  (`CardCrops`; rows make it only while shown).
+
 ## Not in scope
 
 Decklist import/export, format legality, wanted quantities, price history, automatic price

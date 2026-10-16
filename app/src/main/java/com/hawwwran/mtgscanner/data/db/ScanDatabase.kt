@@ -103,6 +103,9 @@ interface ScanDao {
     @Query("SELECT * FROM scans WHERE deckId IS :deckId ORDER BY createdAt DESC")
     fun observeInDeck(deckId: Long?): Flow<List<ScanEntity>>
 
+    @Query("SELECT COUNT(*) FROM scans WHERE deckId IS :deckId")
+    fun observeCountInDeck(deckId: Long?): Flow<Int>
+
     @Query(
         "SELECT deckId, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
             "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",

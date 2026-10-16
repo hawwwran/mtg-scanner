@@ -1,6 +1,8 @@
 package com.hawwwran.mtgscanner.recognition
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RepeatGuardTest {
@@ -79,5 +81,40 @@ class RepeatGuardTest {
         guard.recorded(1, "dom-250", "Forest", Method.COLLECTOR_LINE, 0)
         assertEquals(RepeatGuard.Decision.Add, guard.decide("m19-280", "Forest", Method.COLLECTOR_LINE, 0))
         assertEquals(RepeatGuard.Decision.Skip, guard.decide("dom-250", "Forest", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `a forest swapped in for another is another copy, not a correction`() {
+        // Device, 2026-10-16: HOU 189 pinned by the zoomed bottom line, then DDU 31 read under the
+        // same title; the upgrade overwrote the first forest. Its photo is 161 bits nearer HOU 189.
+        assertTrue(RepeatGuard.isAnotherCopy(Method.ZOOMED_LINE, earlierPhotoGap = 161, frameGap = 150))
+        assertTrue(RepeatGuard.isAnotherCopy(Method.TITLE_AND_IMAGE, earlierPhotoGap = 120, frameGap = 130))
+        assertTrue(RepeatGuard.isAnotherCopy(Method.MANUAL, earlierPhotoGap = 120, frameGap = 130))
+    }
+
+    @Test
+    fun `a misread printing is still corrected`() {
+        // A digit misread by the copyright named a printing with other art: the earlier photo
+        // shows the art of the printing the bottom line names now.
+        assertFalse(RepeatGuard.isAnotherCopy(Method.TITLE_AND_NUMBER, earlierPhotoGap = -140, frameGap = 140))
+        // The same art in a retro frame: neither photo tells the two apart.
+        assertFalse(RepeatGuard.isAnotherCopy(Method.TITLE_AND_NUMBER, earlierPhotoGap = 30, frameGap = 35))
+        // Same-art reprints of other sets look alike.
+        assertFalse(RepeatGuard.isAnotherCopy(Method.TITLE_AND_IMAGE, earlierPhotoGap = 3, frameGap = 4))
+    }
+
+    @Test
+    fun `without the picture's verdict it is a correction`() {
+        assertFalse(RepeatGuard.isAnotherCopy(Method.ZOOMED_LINE, earlierPhotoGap = null, frameGap = 150))
+        assertFalse(RepeatGuard.isAnotherCopy(Method.ZOOMED_LINE, earlierPhotoGap = 161, frameGap = null))
+        // A hand pick of another card: its printing isn't among this card's, so no verdict.
+        assertFalse(RepeatGuard.isAnotherCopy(Method.MANUAL, earlierPhotoGap = null, frameGap = null))
+    }
+
+    @Test
+    fun `a guessed printing is corrected whatever the photos show`() {
+        // Scryfall's default printing for a title has whatever art; the card in hand another.
+        assertFalse(RepeatGuard.isAnotherCopy(Method.NAME_ONLY, earlierPhotoGap = 130, frameGap = 130))
+        assertFalse(RepeatGuard.isAnotherCopy(Method.TITLE_AND_DETAILS, earlierPhotoGap = 130, frameGap = 130))
     }
 }
