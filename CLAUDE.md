@@ -80,7 +80,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - Navigation (`MainActivity`): the decks list is the start; every way into the scanner pops
   back to the decks list first, so back from the scanner is the list.
 - `ui/scan`: `CardAnalyzer` (CameraX analyzer; closing the `ImageProxy` only after OCR is what
-  throttles frames) and `ScanViewModel`, which belongs to the activity: each scanner visit is
+  throttles frames; `requestPhoto` hands over the next frame still showing the accepted card,
+  which replaces an added scan's photo: the frame a card is recognised on often has the hand on
+  it, by the beep it has settled) and `ScanViewModel`, which belongs to the activity: each scanner visit is
   a new back stack entry, and a view model per visit forgot the card under the camera and
   added it again. Back within 60 s the card in view is still the one scanned; after longer
   it may be another copy (`ScanVoter.forget`).

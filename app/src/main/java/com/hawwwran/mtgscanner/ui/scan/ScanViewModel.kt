@@ -336,6 +336,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             Triple(id, upgradedId != null, missed)
                         }
                         if (missedStars.isNotEmpty()) addStarLines(id, missedStars)
+                        // An upgrade keeps its photo: frames of a better read are often close-ups.
+                        if (!upgraded) photoWhenSettled(id, epoch)
                         showAdded()
                         _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
                     }
@@ -488,6 +490,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         repeatGuard.recorded(id, printing.id, printing.name, Method.MANUAL, epoch)
                         cardInView.added(CardInView.Scan(id, printing.id, printing.name, Method.MANUAL.name), epoch)
                         stars.follow(id, lines, epoch).takeIf { it.isNotEmpty() }?.let { addStarLines(id, it) }
+                        // The stalled frame is from before the user looked at the bar: the card may sit better now.
+                        photoWhenSettled(id, epoch)
                     }
                     id
                 }
@@ -509,6 +513,21 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearUnidentified() {
         unresolved = null
         _state.update { it.copy(unidentified = null) }
+    }
+
+    /** The scan's photo taken again from the next frame still showing its card: settled by now. */
+    private fun photoWhenSettled(id: Long, epoch: Int) {
+        analyzer.requestPhoto(epoch) { frame ->
+            container.appScope.launch {
+                try {
+                    scans.replacePhoto(id, frame)
+                } catch (e: Exception) {
+                    if (!e.isIoOrDbFailure()) throw e
+                    // The first photo stays: it shows the card too, only less settled.
+                    Log.w(TAG, "Settled photo of scan $id not saved", e)
+                }
+            }
+        }
     }
 
     /** A scan was added or upgraded: it shows in the toolbar (through [ScanUiState.recent]) instead of the unidentified bar. */

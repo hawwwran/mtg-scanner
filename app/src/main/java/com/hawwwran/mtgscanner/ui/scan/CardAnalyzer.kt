@@ -35,6 +35,22 @@ class CardAnalyzer(
     @Volatile
     var enabled = true
 
+    /** A photo asked for by [requestPhoto]: delivered from the next frame still showing that card. */
+    private class PhotoRequest(val epoch: Int, val deliver: (Bitmap) -> Unit)
+
+    @Volatile
+    private var photoRequest: PhotoRequest? = null
+
+    /**
+     * Asks for the next frame that still shows the card accepted in presence [epoch], as a photo:
+     * by the time a card is added (the beep) it has settled, while the frame it was recognised on
+     * often still had the hand on it. Dropped when the card leaves first; a newer request
+     * replaces it.
+     */
+    fun requestPhoto(epoch: Int, deliver: (Bitmap) -> Unit) {
+        photoRequest = PhotoRequest(epoch, deliver)
+    }
+
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(image: ImageProxy) {
         val media = image.image
@@ -56,6 +72,15 @@ class CardAnalyzer(
                             onAccepted(reading, accepted, image.toBitmap().rotated(rotation))
                         } else if (stall.offer(reading, voter.identified(now), now)) {
                             onStalled(reading, image.toBitmap().rotated(rotation))
+                        }
+                        photoRequest?.let { request ->
+                            when {
+                                voter.presenceEpoch != request.epoch -> photoRequest = null
+                                voter.identified(now) -> {
+                                    photoRequest = null
+                                    request.deliver(image.toBitmap().rotated(rotation))
+                                }
+                            }
                         }
                     }
                 } finally {

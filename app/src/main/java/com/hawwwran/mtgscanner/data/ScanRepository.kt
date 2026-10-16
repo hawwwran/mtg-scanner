@@ -200,6 +200,21 @@ class ScanRepository(
 
     suspend fun setBoard(id: Long, board: Board) = updates.withLock { dao.setBoard(id, board.name) }
 
+    /**
+     * A better photo of the scan's card (taken once it settled): replaces the stored one, whose
+     * files (photo and card crop) go. Nothing changes when the scan is gone meanwhile.
+     */
+    suspend fun replacePhoto(id: Long, photo: Bitmap) {
+        val file = withContext(Dispatchers.IO) { savePhoto(photo) }
+        val old = updates.withLock {
+            val scan = dao.get(id)
+            if (scan == null || !scan.hasPhoto) null else scan.photoPath.also { dao.setPhoto(id, file.absolutePath) }
+        }
+        withContext(Dispatchers.IO) {
+            if (old == null) file.delete() else scanFiles(old).forEach { it.delete() }
+        }
+    }
+
     /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */
     suspend fun moveToDeck(id: Long, deckId: Long?): Boolean = updates.withLock {
         try {

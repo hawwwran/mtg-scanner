@@ -141,6 +141,9 @@ interface ScanDao {
     @Query("UPDATE scans SET board = :board WHERE id = :id")
     suspend fun setBoard(id: Long, board: String)
 
+    @Query("UPDATE scans SET photoPath = :photoPath WHERE id = :id")
+    suspend fun setPhoto(id: Long, photoPath: String)
+
     /** Prices belong to the printing: every scan of it gets them. */
     @Query(
         "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, priceUsdFoil = :usdFoil, " +

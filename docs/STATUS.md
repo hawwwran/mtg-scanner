@@ -98,6 +98,11 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
+- Settled photo (user, 2026-10-16: the stored photo often had their hand on the card). The frame
+  a card is recognised on is early; after the add (the beep, once the lookup is done) the next
+  frame still showing that card replaces the photo. Upgrades keep theirs (often close-ups); a
+  card already lifted keeps the first. The user's 13 live scans: each photo taken 0-1 s after
+  its add, the user saw the settled cards.
 - Recently deleted, safer swipe, mana symbols (user, 2026-10-16: a card deleted by accident
   while scrolling). A deleted card goes to a bin (DB v5, migrated on the phone after a rehearsal
   on a copy), restorable from Settings for 30 days; Undo stays. Swiping deletes only from right
