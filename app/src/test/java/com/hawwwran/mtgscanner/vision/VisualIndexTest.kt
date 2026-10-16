@@ -52,6 +52,47 @@ class VisualIndexTest {
     }
 
     @Test
+    fun `nearest names equal brute force, one entry per name`() {
+        val (index, hashes) = index(500)
+        repeat(30) {
+            val query = CardHashes(randomHash(), randomHash())
+            val near = index.nearestNames(query, 5)
+            val byName = hashes.indices.groupBy { index.nameAt(it) }.mapValues { (_, v) -> v.minOf { dist(query, hashes[it]) } }
+            val expected = byName.values.sorted().take(5)
+            assertEquals(expected, near.map { it.distance })
+            assertEquals(5, near.map { it.name }.distinct().size)
+            near.forEach { assertEquals(byName[it.name], it.distance) }
+        }
+        // Fewer names than asked for: all of them.
+        val (small, smallHashes) = index(3)
+        assertEquals(small.nearestNames(smallHashes[0], 10).size, (0 until 3).map { small.nameAt(it) }.distinct().size)
+    }
+
+    @Test
+    fun `a name's printings come nearest first, each at its nearer face`() {
+        val name = namePool[0]
+        val a = CardHashes(randomHash(), randomHash())
+        val b = CardHashes(randomHash(), randomHash())
+        val faces = listOf("p1" to a, "p1" to b, "p2" to b)
+        val index = VisualIndex(
+            ids = faces.map { it.first }.toTypedArray(),
+            names = Array(faces.size) { name },
+            sets = Array(faces.size) { "set" },
+            numbers = Array(faces.size) { "$it" },
+            full = LongArray(faces.size * 4).also { arr -> faces.forEachIndexed { i, f -> f.second.full.copyInto(arr, i * 4) } },
+            art = LongArray(faces.size * 4).also { arr -> faces.forEachIndexed { i, f -> f.second.art.copyInto(arr, i * 4) } },
+            builtAt = "test",
+        )
+        val printings = index.printingsBy(b, name)
+        assertEquals(listOf("p1", "p2"), printings.map { it.scryfallId })
+        assertEquals(listOf(0, 0), printings.map { it.distance })
+        val fromA = index.printingsBy(a, name)
+        assertEquals(listOf("p1", "p2"), fromA.map { it.scryfallId })
+        assertEquals(0, fromA[0].distance)
+        assertTrue(index.printingsBy(a, "No Such Card").isEmpty())
+    }
+
+    @Test
     fun `a stored hash is found at distance zero`() {
         val (index, hashes) = index(300)
         val hit = index.search(hashes[123])!!

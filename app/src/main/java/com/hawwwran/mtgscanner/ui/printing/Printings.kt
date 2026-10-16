@@ -75,13 +75,16 @@ private suspend fun newestOrNone(scryfall: ScryfallClient, oracleId: String): Li
 /**
  * Saves [card] as [scan]'s printing in the background (leaving the screen mustn't drop a pick
  * halfway), in the scan's language when Scryfall has that printing in it: the language is the
- * physical card's, read off it.
+ * physical card's, read off it. Another card's crop goes: it was cut by looking for the old card
+ * in the photo, which may be another card in view.
  */
 fun AppContainer.changePrinting(context: Context, scan: ScanEntity, card: ScryfallCard): Deferred<Unit?> =
-    inBackground(context, "Couldn't change the printing") { scans.changePrinting(scan.id) { scryfall.inLanguage(card, scan.lang) } }
+    inBackground(context, "Couldn't change the printing") {
+        if (scans.changePrinting(scan.id) { scryfall.inLanguage(card, scan.lang) }) crops.forget(scan.photoPath)
+    }
 
 /** [card] in [lang] when Scryfall has that printing in it, else as listed (also on failure). */
-private suspend fun ScryfallClient.inLanguage(card: ScryfallCard, lang: String): ScryfallCard {
+suspend fun ScryfallClient.inLanguage(card: ScryfallCard, lang: String): ScryfallCard {
     if (lang == card.lang) return card
     return try {
         cardByCollector(card.set, card.collectorNumber, lang) ?: card

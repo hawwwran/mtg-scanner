@@ -12,20 +12,24 @@ import com.hawwwran.mtgscanner.recognition.CardRecognizer
 import com.hawwwran.mtgscanner.recognition.FrameReading
 import com.hawwwran.mtgscanner.recognition.Observation
 import com.hawwwran.mtgscanner.recognition.ScanVoter
+import com.hawwwran.mtgscanner.recognition.StallWatch
 import com.hawwwran.mtgscanner.recognition.toOcrLines
 import java.util.concurrent.Executor
 
 /**
  * Continuous-scan frame handler. With `STRATEGY_KEEP_ONLY_LATEST` CameraX withholds the next
  * frame until this one's [ImageProxy] is closed, so closing only after OCR finishes is what
- * throttles the pipeline to ML Kit's speed instead of queueing frames.
+ * throttles the pipeline to ML Kit's speed instead of queueing frames. [onStalled]: a card has
+ * stayed in view unidentified for a while ([StallWatch]).
  */
 class CardAnalyzer(
     private val recognizer: CardRecognizer,
     private val voter: ScanVoter,
+    private val stall: StallWatch,
     private val callbackExecutor: Executor,
     private val onFrame: (FrameReading, elapsedMs: Long) -> Unit,
     private val onAccepted: (FrameReading, Observation, Bitmap) -> Unit,
+    private val onStalled: (FrameReading, Bitmap) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
     @Volatile
@@ -47,8 +51,12 @@ class CardAnalyzer(
                         val reading = recognizer.interpret(task.result.toOcrLines())
                         val now = SystemClock.elapsedRealtime()
                         onFrame(reading, now - started)
-                        val accepted = voter.offer(reading.observation, now, reading.collector?.setCode)
-                        if (accepted != null) onAccepted(reading, accepted, image.toBitmap().rotated(rotation))
+                        val accepted = voter.offer(reading.observation, now, reading.collector?.setCode, reading.readsText)
+                        if (accepted != null) {
+                            onAccepted(reading, accepted, image.toBitmap().rotated(rotation))
+                        } else if (stall.offer(reading, voter.identified(now), now)) {
+                            onStalled(reading, image.toBitmap().rotated(rotation))
+                        }
                     }
                 } finally {
                     image.close()

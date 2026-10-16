@@ -1,8 +1,10 @@
 package com.hawwwran.mtgscanner.recognition
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScanVoterTest {
@@ -173,5 +175,60 @@ class ScanVoterTest {
         val accepted = v.offer(prairieBottom, 100)!!
         v.resolved(accepted, "Sungrass Prairie", "who")
         for (t in 200L..500L step 100) assertNull(v.offer(prairieTitle, t))
+    }
+
+    @Test
+    fun `a card the user named counts as accepted until it leaves`() {
+        val v = ScanVoter()
+        assertNull(v.offer(none, 0))
+        v.adopt("Sungrass Prairie", "who", 100)
+        assertTrue(v.identified(100))
+        for (t in 200L..500L step 100) assertNull(v.offer(prairieTitle, t))
+        // Its title covered: frames read text but no card, and that text is all there is of it.
+        for (t in 600L..6000L step 300) assertNull(v.offer(none, t, readsText = true))
+        assertTrue(v.identified(6000))
+        assertEquals(0, v.presenceEpoch)
+        assertNull(v.offer(none, 6500))
+        assertNull(v.offer(none, 7300))
+        assertFalse(v.identified(7300))
+        assertEquals(1, v.presenceEpoch)
+    }
+
+    @Test
+    fun `a named card stays identified through misreads of its title`() {
+        val v = ScanVoter()
+        v.adopt("Glamorous Outlaw", "snc", 0)
+        // The stall was OCR naming a different card each frame; it goes on after the pick.
+        listOf("Glacial Fortress", "Glamorous Outlay", "Gloomy Outlaw", "Urza's Saga").forEachIndexed { i, name ->
+            assertNull(v.offer(Observation(null, name), 600L + 600 * i, readsText = true))
+        }
+        assertTrue(v.identified(2400))
+    }
+
+    @Test
+    fun `another card's misreads keep the presence but aren't the accepted card`() {
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        assertNotNull(v.offer(prairie, 100))
+        assertTrue(v.identified(100))
+        // Swapped for a card whose title reads as a different fuzzy name each frame.
+        listOf("Glacial Fortress", "Glamorous Outlaw", "Glacial Floodplain", "Urza's Saga").forEachIndexed { i, name ->
+            assertNull(v.offer(Observation(null, name), 400L + 400 * i))
+        }
+        assertFalse(v.identified(1700))
+        assertEquals(0, v.presenceEpoch)
+    }
+
+    @Test
+    fun `naming a card is ignored once one was accepted`() {
+        val v = ScanVoter()
+        v.offer(fortress, 0)
+        assertNotNull(v.offer(fortress, 100))
+        v.adopt("Sungrass Prairie", "who", 200)
+        // Still the fortress in view: its frames are no new card, the prairie's title is.
+        assertNull(v.offer(fortress, 300))
+        assertNull(v.offer(prairieTitle, 400))
+        assertNull(v.offer(prairieTitle, 500))
+        assertEquals(prairieTitle, v.offer(prairieTitle, 600))
     }
 }

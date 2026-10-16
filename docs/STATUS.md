@@ -72,8 +72,20 @@ Last updated: 2026-10-16
 
 ## In progress
 
-- Nothing; next card under the camera. A fresh app start re-adds a card already under the
-  box (the repeat guard doesn't outlive the process).
+- Likely cards (user, 2026-10-16; `docs/plans/likely-cards.md`): the scan vs original view
+  (toolbar image or name, detail screen) lists the other cards recognition weighed (titles
+  read, set line, the picture's nearest cards) with the printings the picture ranked close; a
+  pick changes the scan, "None of these" deletes it. A card in view 5 s without being
+  identified, or one whose lookup found nothing, gets a "Can't reliably identify" bar with the
+  likeliest card; picking adds it. Device: LikelyCardsTest lists the right card first on all
+  37 card photos (its printing always offered, 1.2-3.5 s each); live on Glamorous Outlaw, the
+  post-scan view, and with paper over its title and bottom line the bar, the pick (added
+  once) and "None of these". Found on the way: the copyright line split before "Coast" was
+  read as the card "Wizards of the _____" (fixed), and the toolbar's text was black in dark
+  mode (fixed). Open: a second unreadable card swapped in without a text-free moment gets no
+  bar of its own (plan, Known limits).
+- A fresh app start re-adds a card already under the box (the repeat guard doesn't outlive
+  the process).
 
 ## Next
 

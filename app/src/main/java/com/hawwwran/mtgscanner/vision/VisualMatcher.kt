@@ -20,6 +20,12 @@ import org.opencv.imgproc.Imgproc
  */
 class VisualMatcher(private val index: VisualIndex) {
 
+    /**
+     * [nearest]: the nearest card names, each at its best printing; [printings]: per name asked
+     * about (those and the text's), its printings nearest first; [crop]: the card, if asked for.
+     */
+    class Lookalikes(val nearest: List<VisualHit>, val printings: Map<String, List<VisualHit>>, val crop: Bitmap?)
+
     /** A hit and how it was produced, so the crop can be refined. */
     private class Candidate(val hit: VisualHit, val hashes: CardHashes, val quad: Quad, val upsideDown: Boolean)
 
@@ -54,16 +60,47 @@ class VisualMatcher(private val index: VisualIndex) {
         card.toArgbBitmap()
     }
 
-    /** The best candidate quad: the fast detectors, GrabCut when they aren't convincing, then aligned. */
-    private fun find(rgb: Mat, name: String?, set: String?): Candidate? {
-        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name, set)
-        val chosen = if (fast != null && isConfident(fast.hit, name)) {
-            fast
+    /**
+     * What the card in [photo] looks like, for the user to choose from when recognition is
+     * unsure: the [k] nearest card names, and the printings of those and of [names] (cards the
+     * text named), nearest first. [withCrop]: the card cut out too, upright at [CROP_W] x
+     * [CROP_H], to show beside the originals. Null when nothing card-shaped was found.
+     */
+    fun lookalikes(photo: Bitmap, names: Collection<String>, k: Int, withCrop: Boolean): Lookalikes? = matScope {
+        val rgb = rgbOf(photo)?.tracked() ?: throw IllegalStateException("Photo couldn't be converted (memory)")
+        val start = detect(rgb, null, null) ?: return@matScope null
+        val found = align(rgb, start, null, null)
+        val nearest = index.nearestNames(found.hashes, k)
+        // The crop aligned toward the picture's own best card fits that card better than the
+        // rest: each card's printings are scored against the crop as detected too, nearer one kept.
+        val crops = listOf(found.hashes, start.hashes).distinct()
+        val printings = (nearest.map { it.name } + names).distinct()
+            .associateWith { name ->
+                crops.flatMap { index.printingsBy(it, name) }
+                    .groupBy { it.scryfallId }
+                    .map { (_, hits) -> hits.minBy { it.distance } }
+                    .sortedBy { it.distance }
+            }
+            .filterValues { it.isNotEmpty() }
+        val crop = if (withCrop) {
+            val card = CardDetector.warpTo(rgb, found.quad, CROP_W, CROP_H).tracked()
+            if (found.upsideDown) Core.rotate(card, card, Core.ROTATE_180)
+            card.toArgbBitmap()
         } else {
-            val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name, set)
-            listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.hit, b.hit, name) === a.hit) a else b }
-        } ?: return null
-        return align(rgb, chosen, name, set)
+            null
+        }
+        Lookalikes(nearest, printings, crop)
+    }
+
+    /** The best candidate quad: the fast detectors, GrabCut when they aren't convincing, then aligned. */
+    private fun find(rgb: Mat, name: String?, set: String?): Candidate? = detect(rgb, name, set)?.let { align(rgb, it, name, set) }
+
+    /** The best candidate quad as detected: the fast detectors, GrabCut when they aren't convincing. */
+    private fun detect(rgb: Mat, name: String?, set: String?): Candidate? {
+        val fast = bestOf(rgb, CardDetector.fastCandidates(rgb), name, set)
+        if (fast != null && isConfident(fast.hit, name)) return fast
+        val slow = bestOf(rgb, CardDetector.grabCutCandidates(rgb), name, set)
+        return listOfNotNull(fast, slow).reduceOrNull { a, b -> if (better(a.hit, b.hit, name) === a.hit) a else b }
     }
 
     private fun hashAt(rgb: Mat, quad: Quad, upsideDown: Boolean): CardHashes {
@@ -141,6 +178,10 @@ class VisualMatcher(private val index: VisualIndex) {
     private fun Quad.expanded(o: DoubleArray) = CardDetector.expand(this, o[0], o[1], o[2], o[3])
 
     companion object {
+        /** Cut-out cards to show are Scryfall's large image size, so the two line up side by side. */
+        const val CROP_W = 672
+        const val CROP_H = 936
+
         /**
          * The card's bottom-left strip (collector number, set, language; the foil star) out of
          * [photo], enlarged and straightened, for OCR: [outline] and [upsideDown] as a [VisualHit]

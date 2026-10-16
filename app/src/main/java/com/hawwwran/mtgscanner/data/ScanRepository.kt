@@ -50,14 +50,14 @@ class ScanRepository(
     /** Printing picks run in the order made (a slow lookup can't land after a later pick). */
     private val picks = Mutex()
 
-    /** The printing the user picked by hand for this scan, or null. */
-    suspend fun pickedByHand(id: Long): String? = dao.get(id)?.takeIf { it.methodEnum == Method.MANUAL }?.scryfallId
+    /** The scan, if the user picked its card or printing by hand. */
+    suspend fun pickedByHand(id: Long): ScanEntity? = dao.get(id)?.takeIf { it.methodEnum == Method.MANUAL }
 
     fun observeAll(): Flow<List<ScanEntity>> = dao.observeAll()
 
     fun observe(id: Long): Flow<ScanEntity?> = dao.observe(id)
 
-    /** [starLines]: bottom lines read with the foil star, in this frame or others of the card. */
+    /** [starLines]: bottom lines read with the foil star, in this frame or others of the card. [note]: kept after the OCR text. */
     suspend fun add(
         found: Resolution.Found,
         reading: FrameReading,
@@ -65,13 +65,14 @@ class ScanRepository(
         source: ScanSource,
         starLines: Set<StarLine> = setOfNotNull(found.starLine),
         deckId: Long? = null,
+        note: String = "",
     ): Long {
         val file = withContext(Dispatchers.IO) { savePhoto(photo) }
         val scan = ScanEntity(
             createdAt = System.currentTimeMillis(),
             source = source.name,
             photoPath = file.absolutePath,
-            ocrText = reading.ocrText + found.zoomNote,
+            ocrText = reading.ocrText + found.zoomNote + note,
         ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
         try {
             return try {
@@ -113,23 +114,29 @@ class ScanRepository(
     }
 
     /**
-     * The user picked another printing of the scanned card; photo stays, and the OCR text notes
-     * what the recognizer had chosen (to measure it later). Finishes even if the screen that
-     * asked is closed meanwhile.
+     * The user picked another printing of the scanned card, or another card; photo stays, and
+     * the OCR text notes what the recognizer had chosen (to measure it later). Finishes even if
+     * the screen that asked is closed meanwhile. True when it is another card now.
      */
-    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard) = withContext(NonCancellable) {
+    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard): Boolean = withContext(NonCancellable) {
         picks.withLock { changePrinting(id, card()) }
     }
 
-    private suspend fun changePrinting(id: Long, card: ScryfallCard) {
+    private suspend fun changePrinting(id: Long, card: ScryfallCard): Boolean =
         updates.withLock {
-            val scan = dao.get(id) ?: return@withLock
-            val note = "\n--- printing chosen by hand; was ${scan.setCode.uppercase()} #${scan.collectorNumber} via ${scan.method} ---"
+            val scan = dao.get(id) ?: return@withLock false
+            val otherCard = card.name != scan.name
+            val was = (if (otherCard) "card chosen by hand; was ${scan.name} " else "printing chosen by hand; was ") +
+                "${scan.setCode.uppercase()} #${scan.collectorNumber} via ${scan.method}"
+            val note = "\n--- $was ---"
+            // A title that agreed with the old card names another one than the pick; whether one
+            // that disagreed names the pick isn't known.
+            val nameAgrees = if (!otherCard) scan.nameAgrees else if (scan.nameAgrees == true) false else null
             // The language is the physical card's, read off it; the picked printing may not exist in it.
-            val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, scan.nameAgrees))
+            val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees))
             dao.update(updated.copy(lang = scan.lang, ocrText = scan.ocrText + note))
+            otherCard
         }
-    }
 
     /** [finish] picks that finish; null steps to the printing's next one, from what is stored. */
     private class FinishPick(val id: Long, val finish: Finish?, val onFailure: (SQLiteException) -> Unit)

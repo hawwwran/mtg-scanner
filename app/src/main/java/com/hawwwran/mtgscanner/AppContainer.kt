@@ -13,6 +13,7 @@ import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.CardRecognizer
+import com.hawwwran.mtgscanner.recognition.LikelyCards
 import com.hawwwran.mtgscanner.vision.CardCrops
 import com.hawwwran.mtgscanner.vision.CardDbUpdater
 import com.hawwwran.mtgscanner.vision.VisualDatabase
@@ -42,6 +43,7 @@ class AppContainer(app: Application) {
     val visual = VisualDatabase(File(app.filesDir, "carddb"), app.assets)
     val recognizer = CardRecognizer(catalog, scryfall, visual)
     val crops = CardCrops(visual, appScope)
+    val likelyCards = LikelyCards(recognizer)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
         .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3)

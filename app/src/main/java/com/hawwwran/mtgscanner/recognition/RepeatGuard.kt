@@ -21,8 +21,8 @@ class RepeatGuard {
     /** [deleted]: the user deleted that scan (a false match) while the card was still in view. */
     private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int, val deleted: Boolean = false)
 
-    /** The scan last added for this card name in this presence epoch, if any. */
-    fun previous(name: String, epoch: Int): Long? = last?.takeIf { it.epoch == epoch && it.name == name }?.scanId
+    /** The scan last added in this presence epoch, and the card name it was added as. */
+    fun last(epoch: Int): Pair<Long, String>? = last?.takeIf { it.epoch == epoch }?.let { it.scanId to it.name }
 
     /**
      * A more direct read of the printing ([Method.printingRank]) corrects the last add. Only a

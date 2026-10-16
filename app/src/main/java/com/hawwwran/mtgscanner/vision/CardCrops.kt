@@ -22,7 +22,10 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class CardCrops(private val visual: VisualDatabase, private val scope: CoroutineScope) {
 
-    /** Photos with no card to find, so reopening the comparison doesn't search again this session. */
+    /**
+     * Photos with no card to find, by card name, so reopening the comparison doesn't search
+     * again this session; picking another card searches for that one.
+     */
     private val noCard: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Crops being made; on the app scope, so closing the comparison doesn't throw the work away. */
@@ -31,20 +34,37 @@ class CardCrops(private val visual: VisualDatabase, private val scope: Coroutine
 
     private val making = ConcurrentHashMap<String, Deferred<File?>>()
 
+    /** Per photo, how often its crop was dropped ([forget]): a crop cut before that mustn't land after. */
+    private val generations = HashMap<String, Int>()
+
+    /** The scan's card was changed by hand: its crop goes, also one still being cut for the old card. */
+    suspend fun forget(photoPath: String) {
+        withContext(Dispatchers.IO) {
+            synchronized(generations) {
+                generations[photoPath] = (generations[photoPath] ?: 0) + 1
+                cardCropFile(photoPath).delete()
+            }
+        }
+    }
+
+    private fun generation(photoPath: String): Int = synchronized(generations) { generations[photoPath] ?: 0 }
+
     /** The crop, or null without the image database or when the photo shows no card it can find. */
     suspend fun cropOf(scan: ScanEntity): File? {
         cardCropFile(scan.photoPath).takeIf { it.exists() }?.let { return it }
         // make() catches what it expects; anything else is a bug and surfaces at await.
-        val job = making.computeIfAbsent(scan.photoPath) {
-            scope.async(oneAtATime) { make(scan).also { making.remove(scan.photoPath) } }
+        val key = scan.key
+        val job = making.computeIfAbsent(key) {
+            scope.async(oneAtATime) { make(scan).also { making.remove(key) } }
         }
         return job.await()
     }
 
     private suspend fun make(scan: ScanEntity): File? {
+        val startedIn = generation(scan.photoPath)
         val file = cardCropFile(scan.photoPath)
         if (file.exists()) return file
-        if (scan.photoPath in noCard) return null
+        if (scan.key in noCard) return null
         val index = visual.index.value ?: return null
         // ARGB_8888 (the default, said outright): the matcher then needs no copy, whose failure
         // under memory pressure would look like "no card" and be remembered as such.
@@ -52,9 +72,9 @@ class CardCrops(private val visual: VisualDatabase, private val scope: Coroutine
         val photo = BitmapFactory.decodeFile(scan.photoPath, options) ?: return null
         return try {
             // Restricted to the matched card, it finds that card even with another one in view.
-            val card = VisualMatcher(index).cardImage(photo, scan.name, CROP_W, CROP_H)
+            val card = VisualMatcher(index).cardImage(photo, scan.name, VisualMatcher.CROP_W, VisualMatcher.CROP_H)
             if (card == null) {
-                noCard += scan.photoPath
+                noCard += scan.key
                 return null
             }
             // Written aside and renamed: a half-written file would otherwise pass as the crop.
@@ -62,7 +82,7 @@ class CardCrops(private val visual: VisualDatabase, private val scope: Coroutine
             var saved = false
             try {
                 val written = withContext(Dispatchers.IO) { part.outputStream().use { card.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
-                saved = written && part.renameTo(file)
+                saved = written && synchronized(generations) { generation(scan.photoPath) == startedIn && part.renameTo(file) }
             } finally {
                 card.recycle()
                 if (!saved) part.delete()
@@ -80,11 +100,9 @@ class CardCrops(private val visual: VisualDatabase, private val scope: Coroutine
         }
     }
 
+    private val ScanEntity.key: String get() = "$photoPath|$name"
+
     private companion object {
         const val TAG = "CardCrops"
-
-        // Scryfall's large image size, so the two line up in the comparison.
-        const val CROP_W = 672
-        const val CROP_H = 936
     }
 }

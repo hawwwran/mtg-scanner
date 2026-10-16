@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
@@ -129,18 +130,39 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
         }
     }
 
-    if (comparing) scan?.let { ScanVsOriginalDialog(it, onDismiss = { comparing = false }) }
+    // The comparison's and the edition sheet's picks, saved in the background; "Change printing" waits.
+    val pick = { s: ScanEntity, card: ScryfallCard ->
+        saving = true
+        val done = container.changePrinting(context, s, card)
+        scope.launch {
+            done.await()
+            saving = false
+        }
+    }
+
+    if (comparing) {
+        scan?.let { s ->
+            ScanVsOriginalDialog(
+                s,
+                onPick = { card ->
+                    comparing = false
+                    pick(s, card)
+                },
+                // As the delete button: asked first.
+                onNone = {
+                    comparing = false
+                    confirmDelete = true
+                },
+                onDismiss = { comparing = false },
+            )
+        }
+    }
 
     if (pickPrinting) {
         scan?.let { s ->
             EditionSheet(s, onPick = { card ->
                 pickPrinting = false
-                saving = true
-                val done = container.changePrinting(context, s, card)
-                scope.launch {
-                    done.await()
-                    saving = false
-                }
+                pick(s, card)
             }, onDismiss = { pickPrinting = false })
         }
     }
@@ -186,7 +208,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         Method.TITLE_AND_DETAILS.name -> "Title + small print (most likely printing)"
         Method.TITLE_AND_IMAGE.name -> "Title + picture (printing by image match)"
         Method.IMAGE.name -> "Picture only (no readable text)"
-        Method.MANUAL.name -> "Printing chosen by hand"
+        Method.MANUAL.name -> "Chosen by hand"
         else -> "Title only (printing may differ)"
     }
     val finish = owned.label.replaceFirstChar { it.uppercase() } + when {

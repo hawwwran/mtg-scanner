@@ -54,9 +54,12 @@ class NameMatcher(names: Collection<String>) {
      * another card can be in view (one behind or beside the scanned card). Runs the fuzzy pass on
      * every line, so it's for resolving an accepted card, not per frame.
      */
-    fun names(lines: List<OcrLine>): Set<String> =
-        candidates(lines).mapNotNullTo(LinkedHashSet()) { (line, keys) ->
-            keys.firstNotNullOfOrNull { exact[it] } ?: bestFuzzy(line, keys)?.name
+    fun names(lines: List<OcrLine>): Set<String> = matches(lines).mapTo(LinkedHashSet()) { it.name }
+
+    /** Each line's card name, exact or else the best fuzzy one, with its score; like [names], for resolving, not per frame. */
+    fun matches(lines: List<OcrLine>): List<NameMatch> =
+        candidates(lines).mapNotNull { (line, keys) ->
+            keys.firstNotNullOfOrNull { exact[it] }?.let { NameMatch(it, 1.0, line) } ?: bestFuzzy(line, keys)
         }
 
     private fun bestFuzzy(line: OcrLine, keys: List<String>): NameMatch? = keys.mapNotNull { fuzzyMatch(line, it) }.maxByOrNull { it.score }
@@ -110,6 +113,9 @@ class NameMatcher(names: Collection<String>) {
         // Flavor text attributions ("—Bill Potts") are often character names that are also
         // card names; a real title never starts with a dash.
         if (line.text.trimStart().firstOrNull() in DASHES) return emptyList()
+        // Every card's copyright: OCR splits "Coast" off ("AWizarda of the"), which then passes
+        // for Unfinity's "Wizards of the _____" (its set line or picture still finds that card).
+        if (COPYRIGHT.containsMatchIn(line.text)) return emptyList()
         val title = withoutCost(line.text)?.let(::normalise)?.takeIf { ' ' in it && isTopLine(line, lines) }
         return listOfNotNull(normalise(line.text), title)
             .filter { it.length in MIN_LENGTH..MAX_LENGTH }
@@ -178,6 +184,7 @@ class NameMatcher(names: Collection<String>) {
         private const val MIN_FUZZY_LENGTH = 7
         private const val MIN_FUZZY_SCORE = 0.85
         private val DASHES = setOf('—', '–', '―', '-', '~')
+        private val COPYRIGHT = Regex("""(?i)[vw][il1]zar\w*\s+of\s+the""")
         private val COST_SYMBOLS = setOf('/', '(', ')', '{', '}', '[', ']', '@', '©', '®', '*', '-')
         private const val MAX_COST_CHARS = 10
         private val LOWERCASE_WORD = Regex("\\p{Ll}{3}")

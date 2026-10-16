@@ -69,4 +69,18 @@ class ScryfallClientTest {
         val onlineOnly = routes + ("/cards/search?q=oracleid:lotus game:paper&unique=prints&order=released&dir=asc" to """{"data":[]}""")
         assertNull(client(onlineOnly).cardByName("Black Lotus", null))
     }
+
+    @Test
+    fun `cards by id come in one collection request, online-only ones left out`() = runBlocking {
+        val batch = routes + ("/cards/collection" to """{"data":[${card("lea", "232")},${card("vma", "4", digital = true)}]}""")
+        assertEquals(setOf("lea-232"), client(batch).cardsById(listOf("lea-232", "vma-4", "gone-1")).keys)
+    }
+
+    @Test
+    fun `cached cards by id need no request`() = runBlocking {
+        // No collection route here: a request for it would fail.
+        val scryfall = client(routes + ("/cards/leb-233" to card("leb", "233")))
+        scryfall.cardById("leb-233")
+        assertEquals(setOf("leb-233"), scryfall.cardsById(listOf("leb-233")).keys)
+    }
 }

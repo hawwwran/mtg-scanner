@@ -12,7 +12,7 @@ class NameMatcherTest {
             "Sungrass Prairie", "Glacial Fortress", "Island", "Plains", "Lim-Dûl's Vault",
             "Fire // Ice", "Brazen Borrower // Petty Theft", "Urza's Saga", "Bill Potts",
             "Squirrel Sovereign", "Who // What // When // Where // Why", "Well Done", "Black Lotus",
-            "Glamorous Outlaw", "Dredge", "Stinkweed Imp", "Vanishing",
+            "Glamorous Outlaw", "Dredge", "Stinkweed Imp", "Vanishing", "Wizards of the _____",
         ),
     )
 
@@ -31,6 +31,14 @@ class NameMatcherTest {
     fun `rules text naming the card does not match`() {
         assertNull(matcher.bestMatch(listOf(line("Glacial Fortress enters the battlefield tapped"))))
         assertNull(matcher.bestMatch(listOf(line("unless you control a Plains or an Island."))))
+    }
+
+    @Test
+    fun `the copyright line split before Coast is no title`() {
+        // Glamorous Outlaw with its title covered (2026-10-16): "™ &" read as "A".
+        for (text in listOf("AWizarda of the", "AVizards of the", "Wizards of the")) {
+            assertNull(text, matcher.bestMatch(listOf(line("Vampire Rogue", 10), line(text, 400), line("Coast", 420))))
+        }
     }
 
     @Test
@@ -224,6 +232,9 @@ class NameMatcherTest {
         // The signed Black Lotus in a stand, with another card standing behind it.
         val lines = listOf(line("222", 10), line("Well Done", 30), line("Black Lorus", 300), line("Mono Arilact", 330))
         assertEquals(setOf("Well Done", "Black Lotus"), matcher.names(lines))
+        val matches = matcher.matches(lines).associate { it.name to it.score }
+        assertEquals(1.0, matches["Well Done"]!!, 0.0)
+        assertTrue(matches["Black Lotus"]!! < 1.0)
     }
 
     @Test

@@ -53,6 +53,8 @@ data class ScryfallCard(
 
     val smallImageUrl: String? get() = image { it.small }
 
+    val largeImageUrl: String? get() = image { it.large }
+
     /** Double-faced cards keep their images per face; the front one stands for the card. */
     private fun image(size: (ImageUris) -> String?): String? =
         imageUris?.let(size) ?: cardFaces?.firstNotNullOfOrNull { face -> face.imageUris?.let(size) }
@@ -146,6 +148,21 @@ class ScryfallClient(private val http: OkHttpClient) {
     }
 
     suspend fun cardById(id: String): ScryfallCard? = cached("i:$id") { url("cards", id) }?.takeUnless { it.digital }
+
+    /**
+     * Many cards by id: cached ones from the cache, the rest in one request per 75 (see
+     * [freshCards]). Ids Scryfall doesn't know and online-only printings are left out.
+     */
+    suspend fun cardsById(ids: Collection<String>): Map<String, ScryfallCard> {
+        val found = HashMap<String, ScryfallCard>()
+        val missing = ids.distinct().filter { id ->
+            val card = cardCache["i:$id"]
+            if (card != null) found[id] = card
+            card == null
+        }
+        freshCards(missing).collect { cards -> cards.forEach { found[it.id] = it } }
+        return found.filterValues { !it.digital }
+    }
 
     /**
      * The set's symbol (SVG, black; tinted by the caller), or null for a set Scryfall doesn't

@@ -25,12 +25,14 @@ current** (the user asked for it). Designs for bigger work go in `docs/plans/`.
 Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 is unsupported.
 
 - `./gradlew :app:testDebugUnitTest`: pure-JVM tests for the recognition logic (parser, name
-  matcher, voter, repeat guard, printing chooser).
+  matcher, voter, repeat guard, printing chooser, likely cards, stall watch).
 - `./gradlew :app:connectedDebugAndroidTest`, results in logcat (`adb logcat -d -s <TestClass>:I`):
   - `PhotoRecognitionTest`: real ML Kit OCR + Scryfall over `testdata/photos/*.jpg`
     (gitignored) against `testdata/expected.tsv`, full size and scaled to a 1440 px frame.
   - `VisualMatchTest`: image matching alone on the same photos.
   - `HashParityTest`: `CardHasher.kt` vs the Python hashes in `testdata/hash_golden.tsv`.
+  - `LikelyCardsTest`: the likely cards of each photo as a camera frame; the right card must be
+    listed (its rank and printing are reported).
   Image matching in tests uses the database bundled into the app (below), so build it first.
   `gradle.properties` keeps the app installed after a test run; AGP's default uninstall wiped
   the user's scans and removed the app mid-use.
@@ -80,6 +82,12 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   delete with Undo: the row goes at once, the photo when the view model's Undo offer runs out;
   files left by a killed app are swept at launch); the scanner holds
   (`holdScanning`, per holder) while a picker or sheet is open.
+- Likely cards (`docs/plans/likely-cards.md`): `CardRecognizer.alternatives` gathers what a
+  photo may show (titles read, the set line's card, `VisualMatcher.lookalikes`: the picture's
+  nearest names and each name's printings against one crop) and `Alternatives` ranks it
+  (pure). `StallWatch` fires when text stays in view 5 s with no card accepted; the scanner
+  then offers the likeliest cards in a bar (`UnidentifiedBar`), and a pick is added as a scan
+  (`Method.MANUAL`) that the voter adopts.
 - `ui/printing`: `EditionSheet` (pick a printing edition first; also the detail screen's
   "Change printing"), `SetIcon`, printing list loading. `ui/compare`: the scan vs original
   slider; `vision/CardCrops` cuts the card out of the stored photo (picture match restricted to
@@ -106,7 +114,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   start of a rules line). Multi-word lines are
   never dismissed (flavor-named cards print the real name in small type right under the
   title). Lines starting with a dash are skipped too: flavor attributions like "—Bill Potts"
-  are often names of other cards. A title read only overrides the collector line when it sits in
+  are often names of other cards, and so are copyright lines OCR split before "Coast"
+  ("AWizarda of the" passed for Unfinity's "Wizards of the _____"). A title read only overrides the collector line when it sits in
   title-bar position (far above the collector line). OCR runs the mana cost into a long title
   ("Glamorous OutlawA0G0)", "Glamorous Outlaw 309"): the top line of the text is also tried
   without a tail of capitals, digits and brackets after its last lowercase letter, if what's

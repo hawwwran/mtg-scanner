@@ -19,14 +19,21 @@ import com.hawwwran.mtgscanner.data.UpgradeResult
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.decodeForScan
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
+import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
+import com.hawwwran.mtgscanner.recognition.CardChoice
 import com.hawwwran.mtgscanner.recognition.DetailsPool
 import com.hawwwran.mtgscanner.recognition.FrameReading
+import com.hawwwran.mtgscanner.recognition.Method
+import com.hawwwran.mtgscanner.recognition.NameMatch
 import com.hawwwran.mtgscanner.recognition.Observation
+import com.hawwwran.mtgscanner.recognition.OcrLine
 import com.hawwwran.mtgscanner.recognition.RepeatGuard
 import com.hawwwran.mtgscanner.recognition.Resolution
 import com.hawwwran.mtgscanner.recognition.ScanVoter
+import com.hawwwran.mtgscanner.recognition.StallWatch
 import com.hawwwran.mtgscanner.recognition.StarLine
 import com.hawwwran.mtgscanner.recognition.StarTracker
+import com.hawwwran.mtgscanner.ui.printing.inLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -55,6 +62,8 @@ data class ScanUiState(
     val lastAdded: ScanEntity? = null,
     /** A toolbar delete that can still be undone. */
     val undo: UndoOffer? = null,
+    /** A card in view the scanner couldn't identify; shown instead of the toolbar until picked, dismissed or replaced. */
+    val unidentified: Unidentified? = null,
     val scanCount: Int = 0,
     val galleryBusy: Boolean = false,
     /** OCR + matching time of the last camera frame; shown so slow devices are obvious. */
@@ -64,6 +73,9 @@ data class ScanUiState(
 )
 
 data class UndoOffer(val scan: ScanEntity, val token: Long)
+
+/** The likeliest cards for a card the scanner couldn't identify, and the frame it was seen in ([crop]: the card cut out of it). */
+class Unidentified(val token: Long, val cards: List<CardChoice>, val frame: Bitmap, val crop: Bitmap?)
 
 sealed interface ScanEvent {
     data object Added : ScanEvent
@@ -93,6 +105,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val repeatGuard = RepeatGuard()
     private val detailsPool = DetailsPool()
     private val stars = StarTracker()
+    private val stall = StallWatch()
     private val addLock = Mutex()
     val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -105,7 +118,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             command.run()
         }
     }
-    val analyzer = CardAnalyzer(recognizer, voter, callbackExecutor, ::onFrame, ::onAccepted)
+    val analyzer = CardAnalyzer(recognizer, voter, stall, callbackExecutor, ::onFrame, ::onAccepted, ::onStalled)
 
     init {
         viewModelScope.launch {
@@ -122,6 +135,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePause() {
         val paused = !_state.value.paused
         analyzer.enabled = !paused && holders.isEmpty()
+        // The card under the camera may be another one by the time scanning goes on.
+        stall.reset()
         _state.update { it.copy(paused = paused, liveReading = "") }
     }
 
@@ -132,7 +147,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         if (hold) holders += holder else holders -= holder
         val enabled = !_state.value.paused && holders.isEmpty()
         // The card the picker was opened over is still under the camera, not a new copy.
-        if (enabled && !analyzer.enabled) voter.resumed(SystemClock.elapsedRealtime())
+        if (enabled && !analyzer.enabled) {
+            val now = SystemClock.elapsedRealtime()
+            voter.resumed(now)
+            stall.resumed(now)
+        }
         analyzer.enabled = enabled
     }
 
@@ -206,7 +225,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             // in view; taking it out of view and back retries.
             try {
                 when (val result = recognizer.resolve(reading, hints, frame)) {
-                    is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
+                    is Resolution.NotFound -> onNotFound(reading, obs, frame, deckId, epoch, result.reason)
                     is Resolution.Found -> {
                         val card = result.card
                         voter.resolved(obs, card.name, card.set)
@@ -219,12 +238,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         val (id, upgraded, missedStars) = addLock.withLock {
                             val decision = repeatGuard.decide(card.id, card.name, result.method, epoch)
                             if (decision == RepeatGuard.Decision.Skip) return@launch
-                            // The user picked exactly this printing by hand meanwhile: a re-read of it is no second card.
-                            if (decision == RepeatGuard.Decision.Add &&
-                                repeatGuard.previous(card.name, epoch)?.let { scans.pickedByHand(it) } == card.id
-                            ) {
-                                return@launch
-                            }
+                            if (decision == RepeatGuard.Decision.Add && correctedTo(card, epoch)) return@launch
                             val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
                             val upgrade = upgradeOf?.let { scans.upgrade(it, result, reading, lines) }
                             // The user's own pick of the printing stands; nothing changed to announce.
@@ -248,10 +262,148 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The scan last added for the card in view was corrected by hand to [card]: picked as this
+     * printing, or as this card in place of the one recognised. A re-read of it is no second card.
+     */
+    private suspend fun correctedTo(card: ScryfallCard, epoch: Int): Boolean {
+        val (scanId, addedAs) = repeatGuard.last(epoch) ?: return false
+        val scan = scans.pickedByHand(scanId) ?: return false
+        return scan.scryfallId == card.id || (scan.name == card.name && addedAs != card.name)
+    }
+
+    /** Where an unidentified card came from, to tell whether it is still in view when the user picks. */
+    private sealed interface Origin {
+        /** Text in view and no card accepted ([StallWatch]). */
+        data class Stalled(val presence: Int) : Origin
+
+        /** The voter accepted it and no lookup found a card. */
+        data class NotFound(val obs: Observation, val epoch: Int) : Origin
+    }
+
+    /** What a pick for the shown [Unidentified] needs besides the cards. Main thread only. */
+    private class Unresolved(val token: Long, val reading: FrameReading, val frame: Bitmap, val deckId: Long?, val origin: Origin)
+
+    private var unresolved: Unresolved? = null
+    private var unresolvedTokens = 0L
+
+    /** Adds and upgrades shown so far: likely cards worked out meanwhile mustn't cover a newer add. Main thread only. */
+    private var shownAdds = 0
+
+    /** The voter epoch likely cards were last offered in for a card no lookup found. Main thread only. */
+    private var notFoundOfferEpoch = -1
+
+    /**
+     * Likely cards for an accepted card no lookup found, once while it stays in view: a number
+     * misread differently each time wins vote after vote, and a dismissed bar mustn't come back.
+     */
+    private suspend fun onNotFound(reading: FrameReading, obs: Observation, frame: Bitmap, deckId: Long?, epoch: Int, reason: String) {
+        if (notFoundOfferEpoch == epoch) {
+            _events.emit(ScanEvent.Message(reason))
+            return
+        }
+        notFoundOfferEpoch = epoch
+        // A title voted on over several frames, which this frame may not have read.
+        val voted = obs.name?.takeIf { it != reading.name?.name }?.let { NameMatch(it, 1.0, OcrLine(it, null)) }
+        offerLikelyCards(reading, frame, deckId, listOfNotNull(voted), Origin.NotFound(obs, epoch), reason)
+    }
+
+    /** On the analyzer thread, right after the watch fired, so the presence and titles are this card's. */
+    private fun onStalled(reading: FrameReading, frame: Bitmap) {
+        val origin = Origin.Stalled(stall.presence)
+        val titles = stall.titles()
+        val deckId = container.decks.target.value
+        viewModelScope.launch { offerLikelyCards(reading, frame, deckId, titles, origin, "Can't identify this card") }
+    }
+
+    /** The likeliest cards for a card the scanner couldn't identify, offered in the bar; without any, [reason] says so. */
+    private suspend fun offerLikelyCards(
+        reading: FrameReading,
+        frame: Bitmap,
+        deckId: Long?,
+        titles: List<NameMatch>,
+        origin: Origin,
+        reason: String,
+    ) {
+        val adds = shownAdds
+        val choices = try {
+            recognizer.alternatives(frame, reading, titles = titles, withCrop = true)
+        } catch (e: Exception) {
+            if (!e.isScanFailure()) throw e
+            Log.w(TAG, "Likely cards failed", e)
+            _events.emit(ScanEvent.Message("$reason (no likely cards: ${e.message})"))
+            return
+        }
+        // The card was identified after all, or the next one was: that add's toolbar stands. Paused
+        // meanwhile: the user turned to something else.
+        if (shownAdds != adds || _state.value.paused) return
+        if (choices.cards.isEmpty()) {
+            _events.emit(ScanEvent.Message(reason))
+            return
+        }
+        val token = ++unresolvedTokens
+        unresolved = Unresolved(token, reading, frame, deckId, origin)
+        _state.update { it.copy(unidentified = Unidentified(token, choices.cards, frame, choices.crop)) }
+    }
+
+    /**
+     * The user picked [card] for the unidentified card: added like a scan, with the frame as its
+     * photo. If the card is still in view, the voter and the repeat guard take it as identified,
+     * so it isn't added again.
+     */
+    fun pickUnidentified(token: Long, card: ScryfallCard) {
+        val u = unresolved?.takeIf { it.token == token } ?: return
+        clearUnidentified()
+        viewModelScope.launch {
+            try {
+                // The language the bottom line was read in, when Scryfall has the printing in it.
+                val printing = u.reading.collector?.lang?.let { container.scryfall.inLanguage(card, it) } ?: card
+                val nameAgrees = u.reading.name?.let { printing.isNamed(it.name) }
+                val id = addLock.withLock {
+                    val inView = when (val o = u.origin) {
+                        is Origin.Stalled -> stall.isCurrent(o.presence)
+                        is Origin.NotFound -> voter.presenceEpoch == o.epoch
+                    }
+                    val epoch = voter.presenceEpoch
+                    val lines = if (inView) stars.linesOf(epoch) else emptySet()
+                    val found = Resolution.Found(printing, Method.MANUAL, nameAgrees)
+                    val id = scans.add(found, u.reading, u.frame, ScanSource.CAMERA, lines, u.deckId, PICKED_NOTE)
+                    if (inView) {
+                        when (val o = u.origin) {
+                            is Origin.Stalled -> voter.adopt(printing.name, printing.set, SystemClock.elapsedRealtime())
+                            is Origin.NotFound -> voter.resolved(o.obs, printing.name, printing.set)
+                        }
+                        repeatGuard.recorded(id, printing.id, printing.name, Method.MANUAL, epoch)
+                        stars.follow(id, lines, epoch).takeIf { it.isNotEmpty() }?.let { addStarLines(id, it) }
+                    }
+                    id
+                }
+                showLastAdded(id)
+                _events.emit(ScanEvent.Added)
+            } catch (e: Exception) {
+                if (!e.isScanFailure()) throw e
+                Log.w(TAG, "Adding the picked ${card.name} failed", e)
+                _events.emit(ScanEvent.Message("Couldn't add ${card.name}: ${e.message}"))
+            }
+        }
+    }
+
+    /** None of the likely cards is right: the bar goes, and isn't offered again while the card stays. */
+    fun dismissUnidentified(token: Long) {
+        if (unresolved?.token == token) clearUnidentified()
+    }
+
+    private fun clearUnidentified() {
+        unresolved = null
+        _state.update { it.copy(unidentified = null) }
+    }
+
     private var lastAddedWatch: Job? = null
 
     /** Follows the scan, so an edit (here or on its detail screen) shows at once. */
     private fun showLastAdded(id: Long) {
+        shownAdds++
+        clearUnidentified()
         lastAddedWatch?.cancel()
         lastAddedWatch = viewModelScope.launch {
             scans.observe(id).collect { scan -> _state.update { it.copy(lastAdded = scan) } }
@@ -362,3 +514,5 @@ private fun Exception.isScanFailure() = isIoOrDbFailure() || this is MlKitExcept
 
 /** How long a toolbar delete can be undone. */
 private const val UNDO_MS = 8_000L
+
+private const val PICKED_NOTE = "\n--- card picked by hand from the likely cards ---"

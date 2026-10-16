@@ -118,6 +118,48 @@ class VisualIndex internal constructor(
         return hit(best, bestDist, if (otherDist == Int.MAX_VALUE) null else otherDist - bestDist)
     }
 
+    /**
+     * The [k] card names nearest [query], nearest first, each as its best entry (no margin):
+     * what else the picture could be. One pass, keeping the k best of distinct names.
+     */
+    fun nearestNames(query: CardHashes, k: Int): List<VisualHit> {
+        val best = IntArray(k)
+        val bestDist = IntArray(k)
+        var n = 0
+        for (i in ids.indices) {
+            val d = distance(i, query)
+            if (n == k && d >= bestDist[n - 1]) continue
+            // Names are pooled, so identity comparison is name comparison.
+            val same = (0 until n).firstOrNull { names[best[it]] === names[i] }
+            if (same != null) {
+                if (d >= bestDist[same]) continue
+                best.copyInto(best, same, same + 1, n)
+                bestDist.copyInto(bestDist, same, same + 1, n)
+                n--
+            }
+            if (n < k) n++
+            var pos = n - 1 // when full, the last (farthest) entry drops out
+            while (pos > 0 && bestDist[pos - 1] > d) {
+                best[pos] = best[pos - 1]
+                bestDist[pos] = bestDist[pos - 1]
+                pos--
+            }
+            best[pos] = i
+            bestDist[pos] = d
+        }
+        return (0 until n).map { hit(best[it], bestDist[it], null) }
+    }
+
+    /** One card name's printings, nearest [query] first; a double-faced printing at its nearer face. */
+    fun printingsBy(query: CardHashes, name: String): List<VisualHit> {
+        val subset = entries(name, null) ?: return emptyList()
+        return subset.map { it to distance(it, query) }
+            .groupBy { (i, _) -> ids[i] }
+            .map { (_, faces) -> faces.minBy { it.second } }
+            .sortedBy { it.second }
+            .map { (i, d) -> hit(i, d, null) }
+    }
+
     private fun hit(i: Int, distance: Int, margin: Int?) =
         VisualHit(ids[i], names[i], sets[i], numbers[i], distance, margin)
 

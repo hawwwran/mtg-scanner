@@ -44,6 +44,16 @@ data class FrameReading(
      */
     val isEmblem: Boolean get() = lines.any { it.text.trim().let { t -> t == "Emblem" || t.startsWith("Emblem ") } }
     val ocrText: String get() = lines.joinToString("\n") { it.text }
+
+    /**
+     * Enough text that a card is in view, readable or not: an unreadable card still yields
+     * scraps of words, an empty table or box floor a stray glyph or none.
+     */
+    val readsText: Boolean get() = lines.sumOf { line -> line.text.count(Char::isLetter) } >= MIN_TEXT_LETTERS
+
+    private companion object {
+        const val MIN_TEXT_LETTERS = 10
+    }
 }
 
 /**
@@ -86,7 +96,7 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val
     /** No usable text; the picture alone matched a card in the image database. */
     IMAGE(byPicture = true),
 
-    /** Picked by the user from the card's printings. */
+    /** Picked by the user: another printing of the card, or another card. */
     MANUAL(byHand = true),
     ;
 
@@ -108,6 +118,12 @@ sealed interface Resolution {
     ) : Resolution
     data class NotFound(val reason: String) : Resolution
 }
+
+/** A card the photo may show, with the printings to offer for it (the first shown) and why it is offered. */
+data class CardChoice(val name: String, val printings: List<ScryfallCard>, val support: Support)
+
+/** The cards to offer, likeliest first; [crop]: the card cut out of the photo, when asked for and found. */
+class Choices(val cards: List<CardChoice>, val crop: Bitmap?)
 
 class CardRecognizer(
     private val catalog: CardCatalog,
@@ -150,6 +166,57 @@ class CardRecognizer(
         return narrowedResult(scope, ownHints, pictures, titleChanged = title != null && !titleKept)
             .zoomed(scope.reading, ownHints, pictures, scope.card)
             .withStar(scope.reading)
+    }
+
+    /**
+     * The cards [photo] may show, likeliest first ([Alternatives]), for the user to pick from
+     * when recognition may be wrong: [chosen] (the scan's printing), the card the set line names,
+     * every title read (in [reading], and [titles] from earlier frames of the card) and the
+     * picture's nearest cards. [withCrop]: the card cut out of the photo too. The cards' details
+     * come from Scryfall, whose failures propagate; picture matching is best effort.
+     */
+    suspend fun alternatives(
+        photo: Bitmap,
+        reading: FrameReading,
+        chosen: CardRef? = null,
+        titles: List<NameMatch> = emptyList(),
+        withCrop: Boolean = false,
+    ): Choices {
+        val matcher = catalog.catalog.value?.names
+        val read = matcher?.let { withContext(Dispatchers.Default) { it.matches(reading.lines) } }.orEmpty() + titles
+        val setLine = reading.collector?.let { c -> c.collectorNumber?.let { byCollector(c, it, reading.name?.name) } }
+        val names = (read.map { it.name } + listOfNotNull(setLine?.name, chosen?.name)).distinct()
+        val looks = lookalikes(photo, names, withCrop)
+        val offered = Alternatives.of(
+            chosen,
+            setLine?.let { CardRef(it.name, it.id) },
+            read,
+            looks?.nearest.orEmpty(),
+            looks?.printings.orEmpty(),
+        )
+        val cards = scryfall.cardsById(offered.flatMap { it.printingIds }) + listOfNotNull(setLine).associateBy { it.id }
+        val choices = offered.mapNotNull { alt ->
+            // A name the picture couldn't place (newer than the image database): Scryfall's printing.
+            val printings = alt.printingIds.mapNotNull { cards[it] }.ifEmpty { listOfNotNull(scryfall.cardByName(alt.name, null)) }
+                // The scan's printing in its language and the same one in English, listed once.
+                .distinctBy { it.set to it.collectorNumber }
+            if (printings.isEmpty()) null else CardChoice(alt.name, printings, alt.support)
+        }
+        return Choices(choices, looks?.crop)
+    }
+
+    /** Best effort, like [pictureOf]: null without the image database or on failure, and the text's cards still stand. */
+    private suspend fun lookalikes(photo: Bitmap, names: List<String>, withCrop: Boolean): VisualMatcher.Lookalikes? {
+        val index = visual.index.value ?: return null
+        return try {
+            withContext(Dispatchers.Default) { VisualMatcher(index).lookalikes(photo, names, NEAREST_NAMES, withCrop) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide: OpenCV and bitmap handling can fail in many ways.
+            Log.w(TAG, "Lookalikes failed", e)
+            null
+        }
     }
 
     private suspend fun narrowedResult(scope: Scope, hints: PrintedDetails?, pictures: Pictures?, titleChanged: Boolean): Resolution {
@@ -561,6 +628,9 @@ class CardRecognizer(
 
     private companion object {
         const val TAG = "CardRecognizer"
+
+        /** Picture lookalikes to offer besides the text's cards. */
+        const val NEAREST_NAMES = 5
     }
 }
 

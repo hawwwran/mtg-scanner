@@ -76,6 +76,7 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hawwwran.mtgscanner.ui.compare.ChooseCardDialog
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.inBackground
@@ -116,14 +117,19 @@ fun ScanScreen(
     // a new card can't replace the toolbar mid-edit.
     var editing by remember { mutableStateOf<Long?>(null) }
     var comparing by remember { mutableStateOf<Long?>(null) }
+    // The likely cards of an unidentified card, by its token.
+    var choosing by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(editing) { vm.holdScanning("edition sheet", editing != null) }
     LaunchedEffect(comparing) { vm.holdScanning("comparison", comparing != null) }
+    LaunchedEffect(choosing) { vm.holdScanning("likely cards", choosing != null) }
     // A deleted or replaced scan closes what was open for it (an undo doesn't reopen it).
     val shownId = state.lastAdded?.id
     LaunchedEffect(shownId) {
         if (editing != shownId) editing = null
         if (comparing != shownId) comparing = null
     }
+    val unidentifiedToken = state.unidentified?.token
+    LaunchedEffect(unidentifiedToken) { if (choosing != unidentifiedToken) choosing = null }
 
     LaunchedEffect(Unit) {
         vm.events.collect { event ->
@@ -162,10 +168,19 @@ fun ScanScreen(
             // The Undo offer is state: it shows for as long as the view model keeps it open
             // (also after the screen comes back), in its own host, apart from messages.
             SnackbarHost(undoHost)
-            state.lastAdded?.let { scan ->
+            val unidentified = state.unidentified
+            if (unidentified != null) {
+                UnidentifiedBar(
+                    likeliest = unidentified.cards.first(),
+                    others = unidentified.cards.size - 1,
+                    onOpen = { choosing = unidentified.token },
+                    onDismiss = { vm.dismissUnidentified(unidentified.token) },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            } else state.lastAdded?.let { scan ->
                 ScanToolbar(
                     scan,
-                    onImage = { comparing = scan.id },
+                    onCompare = { comparing = scan.id },
                     onEdition = { editing = scan.id },
                     onFinish = { vm.nextFinish(scan) },
                     onDelete = { vm.deleteScan(scan.id) },
@@ -194,7 +209,37 @@ fun ScanScreen(
         }, onDismiss = { editing = null })
     }
     if (shown != null && comparing == shown.id) {
-        ScanVsOriginalDialog(shown, onDismiss = { comparing = null })
+        val context = LocalContext.current
+        val container = rememberContainer()
+        ScanVsOriginalDialog(
+            shown,
+            onPick = { card ->
+                comparing = null
+                container.changePrinting(context, shown, card)
+            },
+            onNone = {
+                comparing = null
+                vm.deleteScan(shown.id)
+            },
+            onDismiss = { comparing = null },
+        )
+    }
+    val unidentified = state.unidentified
+    if (unidentified != null && choosing == unidentified.token) {
+        ChooseCardDialog(
+            photo = unidentified.crop ?: unidentified.frame,
+            photoIsCrop = unidentified.crop != null,
+            cards = unidentified.cards,
+            onPick = { card ->
+                choosing = null
+                vm.pickUnidentified(unidentified.token, card)
+            },
+            onNone = {
+                choosing = null
+                vm.dismissUnidentified(unidentified.token)
+            },
+            onDismiss = { choosing = null },
+        )
     }
 }
 
