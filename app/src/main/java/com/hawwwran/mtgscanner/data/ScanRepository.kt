@@ -245,6 +245,12 @@ class ScanRepository(
     /** Deletes the row but keeps its files, so an undo can [restore] it; else [discardFiles]. */
     suspend fun remove(id: Long): ScanEntity? = updates.withLock { dao.get(id)?.also { dao.delete(id) } }
 
+    /**
+     * [block] in one transaction under the update lock: an import's deletes and inserts don't
+     * interleave with an upgrade or a printing change writing a whole row back.
+     */
+    suspend fun <T> inTransaction(block: suspend () -> T): T = updates.withLock { db.withTransaction { block() } }
+
     /** Puts a removed scan back as it was, same id; in Unsorted if its deck went meanwhile. */
     suspend fun restore(scan: ScanEntity) {
         updates.withLock {

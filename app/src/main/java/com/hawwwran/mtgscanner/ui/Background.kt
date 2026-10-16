@@ -33,3 +33,10 @@ fun <T> AppContainer.inBackground(context: Context, failure: String, block: susp
     }
     return result
 }
+
+/** [block] on the main thread once the result is in, on the app's scope; a failure (null) already said so. */
+fun <T : Any> Deferred<T?>.then(container: AppContainer, block: (T) -> Unit) {
+    container.appScope.launch(Dispatchers.Main) { await()?.let(block) }
+}
+
+fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()

@@ -98,6 +98,14 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
+- Import / export (user, 2026-10-16): a deck's menu exports the deck (a ZIP: `backup.json` with
+  every column of its scans, and the photos and crops), its decklist as text ("4 Lightning
+  Bolt (M10) 146", Arena / Moxfield) to a file or the clipboard, and imports a deck file's cards
+  into it. Settings exports everything (with the settings) and imports either kind: a deck
+  file comes back as its deck, a full backup replaces everything or is added. An import is
+  staged first (photos under new names, the file read whole) and put in the database in one
+  transaction. Device: "green test 2" exported, imported as a copy: 64 rows identical but for
+  ids and paths, photos present; the copy deleted again.
 - Settings (user, 2026-10-16; cog on the decks list): currency EUR / USD / GBP / CZK, the
   system's by default (else USD); EUR shows Cardmarket, USD TCGplayer, GBP and CZK Cardmarket
   converted at the ECB's rates (Frankfurter, cached in `rates.json`, refreshed after 12 h); a
@@ -107,9 +115,10 @@ Last updated: 2026-10-16
   deck's 30 newest scans to fix one (scanning holds while an earlier one shows, "N back"), and
   returns to the newest on the next add. Big pause icon while not reading, play blink when it
   starts, check blink with the beep. A fresh start no longer re-adds the card left under the
-  box: while the scanner keeps seeing the card it added, that scan is saved (`CardInView`), and
-  the next start within 30 min takes it as the card in view; the card leaving clears it.
-  Checked live (two restarts with a card under the box, no add).
+  box: while the scanner keeps seeing the card it added, that scan is saved (`CardInView`, with
+  its printing and whether the user deleted it), and the next start within 30 min takes it as
+  the card in view; the card leaving clears it. Checked live (restarts with a card under the
+  box, no add; a trashed one stays out after a restart).
 
 ## Next
 
@@ -130,8 +139,8 @@ Last updated: 2026-10-16
 - Image DB updates from a PHP 8 web host of the user's (its address and FTP login are kept outside
   the repository). `CardDbUpdater` is ready,
   `BuildConfig.CARDDB_URL` still empty. Nothing uploaded yet.
-- Other collection features (import/export, legality, settings such as "collapse cards in
-  deck"): when the user asks.
+- Other collection features (legality, more settings such as "collapse cards in deck"): when
+  the user asks. Import/export and the settings screen are done.
 - Lens picker (asked 2026-10-16): not possible on the vivo. Apps see only camera 0 (main, 23 mm
   equiv., focus from 11 cm; what the scanner already uses) and 1 (front). The ultrawide (focus
   from 3.5 cm), 2× and 5× tele are system-only cameras: `getCameraCharacteristics("2")` throws

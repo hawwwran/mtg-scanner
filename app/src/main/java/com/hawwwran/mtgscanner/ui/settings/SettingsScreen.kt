@@ -1,5 +1,7 @@
 package com.hawwwran.mtgscanner.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -20,22 +23,58 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawwwran.mtgscanner.BuildConfig
+import com.hawwwran.mtgscanner.data.Backup
+import com.hawwwran.mtgscanner.data.Backups
 import com.hawwwran.mtgscanner.data.Money
+import com.hawwwran.mtgscanner.ui.count
+import com.hawwwran.mtgscanner.ui.decks.ZIP
+import com.hawwwran.mtgscanner.ui.decks.ZIP_TYPES
+import com.hawwwran.mtgscanner.ui.decks.fileName
+import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
+import com.hawwwran.mtgscanner.ui.then
+import com.hawwwran.mtgscanner.ui.toast
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.launch
 
-/** The currency prices show in, the scanner's beep and vibration, and what data the app runs on. */
+/**
+ * The currency prices show in, the scanner's beep and vibration, export and import of everything,
+ * and what data the app runs on.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current.applicationContext
     val container = rememberContainer()
+    val backups = container.backups
+    // A full backup read and waiting for the user to say replace or add.
+    val pending by backups.awaiting.collectAsStateWithLifecycle()
+    val exportAll = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ZIP)) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        container.inBackground(context, "Couldn't export") { backups.exportAll(uri) }
+            .then(container) { toast(context, "Exported everything (${count(it, "card")})") }
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        container.inBackground(context, "Couldn't import") {
+            val staged = backups.read(uri)
+            if (staged.backup.kind == Backup.Kind.DECK) imported(backups.import(staged, Backups.Target.AsSaved)) to null else null to staged
+        }.then(container) { (done, full) ->
+            done?.let { toast(context, it) }
+            full?.let(backups::ask)
+        }
+    }
     val settings = container.settings
     val money by settings.money.collectAsStateWithLifecycle()
     val beep by settings.beep.collectAsStateWithLifecycle()
@@ -68,12 +107,57 @@ fun SettingsScreen(onBack: () -> Unit) {
             Toggle("Beep when a card is added", beep, settings::setBeep)
             Toggle("Vibrate when a card is added or corrected", vibrate, settings::setVibrate)
 
+            Section("Data")
+            Action("Export everything…", "Every deck and card with its photos, and these settings") {
+                exportAll.launch(fileName("MTG scanner backup", "zip"))
+            }
+            Action("Import…", "A deck file comes back as its deck; a full backup replaces or adds to what is here") {
+                importFile.launch(ZIP_TYPES)
+            }
+
             Section("About")
             Info("Image database", index?.let { "${"%,d".format(it.size)} card faces, built ${it.builtAt.take(10)}" } ?: "not installed")
             Info("Card names", catalog?.let { "%,d".format(it.names.size) } ?: "not loaded yet")
             Info("Version", BuildConfig.VERSION_NAME)
         }
     }
+
+    pending?.let { staged ->
+        val backup = staged.backup
+        val finish = { target: Backups.Target ->
+            backups.answered(staged)
+            container.inBackground(context, "Couldn't import") { imported(backups.import(staged, target)) }
+                .then(container) { toast(context, it) }
+        }
+        val cancel = {
+            backups.answered(staged)
+            container.appScope.launch { backups.discard(staged) }
+        }
+        AlertDialog(
+            onDismissRequest = { cancel() },
+            title = { Text("Import a full backup") },
+            text = {
+                Text(
+                    "${count(backup.decks.size, "deck")} and ${count(backup.scans.size, "card")}, exported " +
+                        "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(backup.exportedAt))}. " +
+                        "Replace everything on this phone with it (its settings too), or add it to what is here?",
+                )
+            },
+            confirmButton = { TextButton(onClick = { finish(Backups.Target.ReplacingAll) }) { Text("Replace everything") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { cancel() }) { Text("Cancel") }
+                    TextButton(onClick = { finish(Backups.Target.AsSaved) }) { Text("Add") }
+                }
+            },
+        )
+    }
+}
+
+private fun imported(result: Backups.Imported): String = when (result.decks.size) {
+    0 -> "Imported ${count(result.cards, "card")}"
+    1 -> "Imported ${result.decks.single()} (${count(result.cards, "card")})"
+    else -> "Imported ${count(result.decks.size, "deck")}, ${count(result.cards, "card")}"
 }
 
 private fun label(m: Money) = when (m) {
@@ -123,6 +207,14 @@ private fun Toggle(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun Action(title: String, detail: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

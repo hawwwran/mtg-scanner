@@ -153,7 +153,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctUntilChanged()
                 .collect { list -> _state.update { it.copy(recent = list) } }
         }
-        viewModelScope.launch { carryOver() }
+        carryOver()
     }
 
     fun togglePause() {
@@ -189,13 +189,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * whose card the last run still saw is taken as the card in view (first presence), as if
      * added in this run. Lifting the card and putting it back adds a copy.
      */
-    private suspend fun carryOver() {
-        val id = cardInView.carried() ?: return
-        val scan = scans.get(id) ?: return
-        val method = scan.methodEnum ?: return
+    private fun carryOver() {
+        val scan = cardInView.carried() ?: return
+        val method = Method.entries.firstOrNull { it.name == scan.method } ?: return
         if (voter.presenceEpoch != 0) return
-        repeatGuard.recordedEarlier(scan.id, scan.scryfallId, scan.name, method)
-        cardInView.added(scan.id, epoch = 0)
+        repeatGuard.recordedEarlier(scan.id, scan.cardId, scan.name, method)
+        if (scan.deleted) repeatGuard.deleted(scan.id, scan.cardId)
+        cardInView.added(scan, epoch = 0)
+        // Deleted elsewhere since (the deck screen, its deck, an import replacing everything): as
+        // deleted here, its printing stays out and another one is a new card.
+        if (!scan.deleted) {
+            viewModelScope.launch {
+                if (scans.get(scan.id) == null) {
+                    addLock.withLock { repeatGuard.deleted(scan.id, scan.cardId) }
+                    cardInView.deleted(scan.id, scan.cardId, scan.name)
+                }
+            }
+        }
     }
 
     /** When the scanner screen last went; null while it is shown. Main thread only. */
@@ -320,7 +330,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
                             val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, deckId)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
-                            cardInView.added(id, epoch)
+                            cardInView.added(CardInView.Scan(id, card.id, card.name, result.method.name), epoch)
                             val missed = stars.follow(id, lines, epoch)
                             Triple(id, upgradedId != null, missed)
                         }
@@ -475,7 +485,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             is Origin.NotFound -> voter.resolved(o.obs, printing.name, printing.set)
                         }
                         repeatGuard.recorded(id, printing.id, printing.name, Method.MANUAL, epoch)
-                        cardInView.added(id, epoch)
+                        cardInView.added(CardInView.Scan(id, printing.id, printing.name, Method.MANUAL.name), epoch)
                         stars.follow(id, lines, epoch).takeIf { it.isNotEmpty() }?.let { addStarLines(id, it) }
                     }
                     id
@@ -522,7 +532,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // Under the add lock: a resolution in flight finishes first, and the guard learns
                 // of the delete before the next one decides (a card still in view stays deleted).
                 addLock.withLock {
-                    scans.remove(id)?.also { repeatGuard.deleted(id, it.scryfallId) }
+                    scans.remove(id)?.also {
+                        repeatGuard.deleted(id, it.scryfallId)
+                        cardInView.deleted(id, it.scryfallId, it.name)
+                    }
                 }
             } catch (e: SQLiteException) {
                 _events.emit(ScanEvent.Message("Couldn't delete: ${e.message}"))
@@ -566,6 +579,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 addLock.withLock {
                     scans.restore(pending.scan)
                     repeatGuard.restored(pending.scan.id)
+                    cardInView.restored(pending.scan.id)
                 }
                 // Star lines read while it was gone went nowhere (no row to add them to).
                 scans.addStarLines(pending.scan.id, stars.linesOf(epoch))
@@ -623,17 +637,28 @@ private const val PICKED_NOTE = "\n--- card picked by hand from the likely cards
 
 /** [CardInView]'s scan, in the scanner's preferences. */
 private class PrefsCardStore(private val prefs: SharedPreferences) : CardInView.Store {
-    override fun read(): Pair<Long, Long>? {
-        val id = prefs.getLong(SCAN_KEY, -1)
-        return if (id < 0) null else id to prefs.getLong(SEEN_KEY, 0)
+    override fun read(): Pair<CardInView.Scan, Long>? {
+        val id = prefs.getLong(SCAN, -1)
+        val cardId = prefs.getString(CARD, null)
+        val name = prefs.getString(NAME, null)
+        val method = prefs.getString(METHOD, null)
+        if (id < 0 || cardId == null || name == null || method == null) return null
+        return CardInView.Scan(id, cardId, name, method, prefs.getBoolean(DELETED, false)) to prefs.getLong(SEEN, 0)
     }
 
-    override fun write(scanId: Long, seenAt: Long) = prefs.edit { putLong(SCAN_KEY, scanId).putLong(SEEN_KEY, seenAt) }
+    override fun write(scan: CardInView.Scan, seenAt: Long) = prefs.edit {
+        putLong(SCAN, scan.id).putString(CARD, scan.cardId).putString(NAME, scan.name).putString(METHOD, scan.method)
+            .putBoolean(DELETED, scan.deleted).putLong(SEEN, seenAt)
+    }
 
-    override fun clear() = prefs.edit { remove(SCAN_KEY).remove(SEEN_KEY) }
+    override fun clear() = prefs.edit { listOf(SCAN, CARD, NAME, METHOD, DELETED, SEEN).forEach(::remove) }
 
     private companion object {
-        const val SCAN_KEY = "in_view_scan"
-        const val SEEN_KEY = "in_view_seen_at"
+        const val SCAN = "in_view_scan"
+        const val CARD = "in_view_card"
+        const val NAME = "in_view_name"
+        const val METHOD = "in_view_method"
+        const val DELETED = "in_view_deleted"
+        const val SEEN = "in_view_seen_at"
     }
 }

@@ -69,6 +69,7 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
     val scope = rememberCoroutineScope()
     val isShown = rememberIsShown()
     var creating by remember { mutableStateOf(false) }
+    val files = rememberDeckFiles()
     var renaming by remember { mutableStateOf<DeckSummary?>(null) }
     var deleting by remember { mutableStateOf<DeckSummary?>(null) }
 
@@ -115,6 +116,7 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
                         summary,
                         now,
                         pricing,
+                        files,
                         onClick = { onOpenDeck(summary.deck.id) },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
@@ -140,7 +142,15 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
 }
 
 @Composable
-private fun DeckRow(summary: DeckSummary, now: Long, pricing: Pricing, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun DeckRow(
+    summary: DeckSummary,
+    now: Long,
+    pricing: Pricing,
+    files: DeckFiles,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -154,7 +164,7 @@ private fun DeckRow(summary: DeckSummary, now: Long, pricing: Pricing, onClick: 
             }
         }
         DeckPrice(summary, now, pricing)
-        DeckMenuButton(onRename = onRename, onDelete = onDelete)
+        DeckMenuButton(summary.deck?.id, deckName(summary.deck), files, onRename = onRename, onDelete = onDelete)
     }
 }
 

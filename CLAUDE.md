@@ -114,6 +114,10 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   detection, hashing and search; `CardDbUpdater` installs new databases from
   `BuildConfig.CARDDB_URL` (empty = off). `MatScope` releases OpenCV Mats: their pixels are
   native memory the GC doesn't account for.
+- Backups (`data/BackupFile.kt` the format, `Backups` the file and database side): a ZIP of
+  `backup.json` (every scan column but ids and the photo path, decks by a key) and the photos
+  under `photos/`; a new `ScanEntity` column has to go into `BackupScan` too. Import stages
+  first and inserts in one transaction.
 - Prices show through `Pricing` (`AppContainer.pricing`: the currency from `Settings` and the
   `ExchangeRates`), never a market's column directly: totals, sorting, the toolbar and rows.
   The detail screen also lists both markets' own prices.

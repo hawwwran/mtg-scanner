@@ -101,6 +101,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
+    val files = rememberDeckFiles()
 
     /**
      * A swiped-away card: the row goes at once, its photo when the Undo offer ends unused (a newer
@@ -171,7 +172,12 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                             }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
                         }
                         IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
-                        if (deckId != null) DeckMenuButton(onRename = { renaming = true }, onDelete = { deleting = true })
+                        if (deckId == null) {
+                            DeckMenuButton(null, deckName(null), files)
+                        } else {
+                            // Once the deck is read: its name goes into file names and messages.
+                            deck?.let { d -> DeckMenuButton(d.id, d.name, files, onRename = { renaming = true }, onDelete = { deleting = true }) }
+                        }
                     },
                 )
                 if (scans.size > 1) SortBar(sort, onTap = { decks.setSort(sort.tapped(it)) })

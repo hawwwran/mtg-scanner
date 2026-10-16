@@ -103,6 +103,12 @@ interface ScanDao {
     @Query("SELECT * FROM scans WHERE deckId IS :deckId ORDER BY createdAt DESC")
     fun observeInDeck(deckId: Long?): Flow<List<ScanEntity>>
 
+    @Query("SELECT * FROM scans ORDER BY createdAt")
+    suspend fun all(): List<ScanEntity>
+
+    @Query("DELETE FROM scans")
+    suspend fun deleteAll()
+
     @Query("SELECT COUNT(*) FROM scans WHERE deckId IS :deckId")
     fun observeCountInDeck(deckId: Long?): Flow<Int>
 
@@ -175,6 +181,12 @@ interface DeckDao {
 
     @Query("SELECT * FROM decks WHERE id = :id")
     suspend fun get(id: Long): DeckEntity?
+
+    @Query("SELECT * FROM decks ORDER BY createdAt")
+    suspend fun all(): List<DeckEntity>
+
+    @Query("DELETE FROM decks")
+    suspend fun deleteAll()
 }
 
 @Database(entities = [ScanEntity::class, DeckEntity::class], version = 3)

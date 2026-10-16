@@ -77,15 +77,26 @@ fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfi
     )
 }
 
-/** ⋮ with a deck's Rename and Delete. */
+/**
+ * ⋮ with a deck's actions: Rename and Delete when given (Unsorted has neither), then its files:
+ * export, decklist (to a file or the clipboard), import cards into it. [deckId] null = Unsorted.
+ */
 @Composable
-fun DeckMenuButton(onRename: () -> Unit, onDelete: () -> Unit) {
+fun DeckMenuButton(deckId: Long?, name: String, files: DeckFiles, onRename: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
+    val item = @Composable { label: String, action: () -> Unit ->
+        DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
+    }
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck actions") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
-            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
+            onRename?.let { item("Rename", it) }
+            onDelete?.let { item("Delete", it) }
+            if (onRename != null || onDelete != null) HorizontalDivider()
+            item("Export deck…") { files.export(deckId, name) }
+            item("Export decklist…") { files.exportList(deckId, name) }
+            item("Copy decklist") { files.copyList(deckId, name) }
+            item("Import cards…") { files.importCards(deckId, name) }
         }
     }
 }

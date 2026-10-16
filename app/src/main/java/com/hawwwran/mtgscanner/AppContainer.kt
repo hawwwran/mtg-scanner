@@ -7,6 +7,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
+import com.hawwwran.mtgscanner.data.Backups
 import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ExchangeRates
 import com.hawwwran.mtgscanner.data.Pricing
@@ -58,7 +59,8 @@ class AppContainer(app: Application) {
         // a schema change without a migration wipes them instead of crashing.
         .fallbackToDestructiveMigration(dropAllTables = true)
         .build()
-    val scans = ScanRepository(db, File(app.filesDir, "scans"), appScope, scryfall::freshCards)
+    private val photoDir = File(app.filesDir, "scans")
+    val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE))
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
     val rates = ExchangeRates(
@@ -68,6 +70,8 @@ class AppContainer(app: Application) {
             .build(),
         File(app.filesDir, "rates.json"),
     )
+
+    val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans)
 
     /** How every price shows: the chosen currency, converted with the latest rates. */
     val pricing: StateFlow<Pricing> = combine(settings.money, rates.rates) { money, rates -> Pricing(money, rates) }
