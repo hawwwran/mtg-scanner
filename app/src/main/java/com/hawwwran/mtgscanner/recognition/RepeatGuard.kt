@@ -57,6 +57,11 @@ class RepeatGuard {
         last = Entry(scanId, cardId, name, epoch, method.printingRank)
     }
 
+    /** A scan from before this run, taken as the card in view at the start (first presence); ignored once anything was recorded. */
+    fun recordedEarlier(scanId: Long, cardId: String, name: String, method: Method) {
+        if (last == null) recorded(scanId, cardId, name, method, epoch = 0)
+    }
+
     companion object {
         private val MAX_RANK = Method.COLLECTOR_LINE.printingRank
 

@@ -83,7 +83,13 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   a new back stack entry, and a view model per visit forgot the card under the camera and
   added it again. Back within 60 s the card in view is still the one scanned; after longer
   it may be another copy (`ScanVoter.forget`).
-  After each add `ScanToolbar` shows the scan for quick edits (finish step, edition sheet,
+  The toolbar row (`ScanHistory`) pages through the target deck's newest scans, the newest
+  shown; an earlier one holds the scanner while the user fixes it, and the next add returns
+  to the newest. `ScanStateOverlay`: pause icon while not reading, play blink on start, check
+  blink with the beep. A fresh start takes the scan whose card the last run still saw
+  (`CardInView`, under 30 min) as the card in view (`RepeatGuard.recordedEarlier`), so the card
+  left under the box isn't added again.
+  `ScanToolbar` shows a scan for quick edits (finish step, edition sheet,
   delete with Undo: the row goes at once, the photo when the view model's Undo offer runs out;
   files left by a killed app are swept at launch); the scanner holds
   (`holdScanning`, per holder) while a picker or sheet is open.

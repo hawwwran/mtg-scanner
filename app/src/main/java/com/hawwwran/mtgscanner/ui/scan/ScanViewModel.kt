@@ -2,6 +2,7 @@ package com.hawwwran.mtgscanner.ui.scan
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -23,6 +24,7 @@ import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.CardChoice
+import com.hawwwran.mtgscanner.recognition.CardInView
 import com.hawwwran.mtgscanner.recognition.DetailsPool
 import com.hawwwran.mtgscanner.recognition.FrameReading
 import com.hawwwran.mtgscanner.recognition.Method
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,8 +65,13 @@ data class ScanUiState(
     val paused: Boolean = false,
     val torch: Boolean = false,
     val zoom: Float = 1f,
-    /** The last card added or updated, as stored now (edits show at once); null once deleted. */
-    val lastAdded: ScanEntity? = null,
+    /**
+     * The target deck's newest scans, oldest first, as stored now (edits show at once): the
+     * toolbar shows the last and swipes back through the others.
+     */
+    val recent: List<ScanEntity> = emptyList(),
+    /** Frames are being read: not paused by the user, nothing holding the scanner. */
+    val running: Boolean = true,
     /** A toolbar delete that can still be undone. */
     val undo: UndoOffer? = null,
     /** A card in view the scanner couldn't identify; shown instead of the toolbar until picked, dismissed or replaced. */
@@ -112,6 +120,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val detailsPool = DetailsPool()
     private val stars = StarTracker()
     private val stall = StallWatch()
+
+    // Before init: its launch of carryOver() runs at once (Main.immediate).
+    private val cardInView = CardInView(PrefsCardStore(prefs))
     private val addLock = Mutex()
     val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -137,11 +148,17 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             container.decks.target.flatMapLatest { container.decks.observeCount(it) }
                 .collect { n -> _state.update { it.copy(targetCount = n) } }
         }
+        viewModelScope.launch {
+            container.decks.target.flatMapLatest { container.decks.observeNewest(it, RECENT_SCANS) }
+                .distinctUntilChanged()
+                .collect { list -> _state.update { it.copy(recent = list) } }
+        }
+        viewModelScope.launch { carryOver() }
     }
 
     fun togglePause() {
         val paused = !_state.value.paused
-        analyzer.enabled = !paused && holders.isEmpty()
+        setScanning(!paused && holders.isEmpty())
         // The card under the camera may be another one by the time scanning goes on.
         stall.reset()
         _state.update { it.copy(paused = paused, liveReading = "") }
@@ -159,7 +176,26 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             voter.resumed(now)
             stall.resumed(now)
         }
+        setScanning(enabled)
+    }
+
+    private fun setScanning(enabled: Boolean) {
         analyzer.enabled = enabled
+        _state.update { it.copy(running = enabled) }
+    }
+
+    /**
+     * A fresh start knows nothing of the card under the camera, and added it again: the scan
+     * whose card the last run still saw is taken as the card in view (first presence), as if
+     * added in this run. Lifting the card and putting it back adds a copy.
+     */
+    private suspend fun carryOver() {
+        val id = cardInView.carried() ?: return
+        val scan = scans.get(id) ?: return
+        val method = scan.methodEnum ?: return
+        if (voter.presenceEpoch != 0) return
+        repeatGuard.recordedEarlier(scan.id, scan.scryfallId, scan.name, method)
+        cardInView.added(scan.id, epoch = 0)
     }
 
     /** When the scanner screen last went; null while it is shown. Main thread only. */
@@ -186,7 +222,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun hidden() {
         hiddenAt = SystemClock.elapsedRealtime()
         holders.clear()
-        analyzer.enabled = !_state.value.paused
+        setScanning(!_state.value.paused)
     }
 
     fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
@@ -226,6 +262,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onFrame(reading: FrameReading, elapsedMs: Long) {
         val epoch = voter.presenceEpoch
+        cardInView.frame(voter.identified(SystemClock.elapsedRealtime()), epoch)
         detailsPool.add(reading, epoch)
         reading.collector?.starLine?.let { noteStar(it, epoch) }
         _state.update { it.copy(liveReading = describe(reading), frameMs = elapsedMs) }
@@ -283,11 +320,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
                             val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, deckId)
                             repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
+                            cardInView.added(id, epoch)
                             val missed = stars.follow(id, lines, epoch)
                             Triple(id, upgradedId != null, missed)
                         }
                         if (missedStars.isNotEmpty()) addStarLines(id, missedStars)
-                        showLastAdded(id)
+                        showAdded()
                         _events.emit(if (upgraded) ScanEvent.Upgraded else ScanEvent.Added)
                     }
                 }
@@ -398,8 +436,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // The card was identified after all, or the next one was: that add's toolbar stands. Paused
-        // meanwhile: the user turned to something else.
-        if (shownAdds != adds || _state.value.paused) return
+        // or held meanwhile: the user turned to something else (fixing an earlier scan).
+        if (shownAdds != adds || !_state.value.running) return
         if (choices.cards.isEmpty()) {
             _events.emit(ScanEvent.Message(reason))
             return
@@ -437,11 +475,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             is Origin.NotFound -> voter.resolved(o.obs, printing.name, printing.set)
                         }
                         repeatGuard.recorded(id, printing.id, printing.name, Method.MANUAL, epoch)
+                        cardInView.added(id, epoch)
                         stars.follow(id, lines, epoch).takeIf { it.isNotEmpty() }?.let { addStarLines(id, it) }
                     }
                     id
                 }
-                showLastAdded(id)
+                showAdded()
                 _events.emit(ScanEvent.Added)
             } catch (e: Exception) {
                 if (!e.isScanFailure()) throw e
@@ -461,16 +500,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(unidentified = null) }
     }
 
-    private var lastAddedWatch: Job? = null
-
-    /** Follows the scan, so an edit (here or on its detail screen) shows at once. */
-    private fun showLastAdded(id: Long) {
+    /** A scan was added or upgraded: it shows in the toolbar (through [ScanUiState.recent]) instead of the unidentified bar. */
+    private fun showAdded() {
         shownAdds++
         clearUnidentified()
-        lastAddedWatch?.cancel()
-        lastAddedWatch = viewModelScope.launch {
-            scans.observe(id).collect { scan -> _state.update { it.copy(lastAdded = scan) } }
-        }
     }
 
     /** The newest toolbar delete, undoable until [timer] runs out. Main thread only. */
@@ -572,6 +605,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
         /** Away from the scanner up to this long, the card in view still counts as the one scanned. */
         const val SAME_CARD_AWAY_MS = 60_000L
+
+        /** Scans the toolbar swipes back through. */
+        const val RECENT_SCANS = 30
+
+
     }
 }
 
@@ -582,3 +620,20 @@ private fun Exception.isScanFailure() = isIoOrDbFailure() || this is MlKitExcept
 private const val UNDO_MS = 8_000L
 
 private const val PICKED_NOTE = "\n--- card picked by hand from the likely cards ---"
+
+/** [CardInView]'s scan, in the scanner's preferences. */
+private class PrefsCardStore(private val prefs: SharedPreferences) : CardInView.Store {
+    override fun read(): Pair<Long, Long>? {
+        val id = prefs.getLong(SCAN_KEY, -1)
+        return if (id < 0) null else id to prefs.getLong(SEEN_KEY, 0)
+    }
+
+    override fun write(scanId: Long, seenAt: Long) = prefs.edit { putLong(SCAN_KEY, scanId).putLong(SEEN_KEY, seenAt) }
+
+    override fun clear() = prefs.edit { remove(SCAN_KEY).remove(SEEN_KEY) }
+
+    private companion object {
+        const val SCAN_KEY = "in_view_scan"
+        const val SEEN_KEY = "in_view_seen_at"
+    }
+}

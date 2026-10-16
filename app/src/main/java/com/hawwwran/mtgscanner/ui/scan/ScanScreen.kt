@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -137,12 +138,15 @@ fun ScanScreen(
     LaunchedEffect(editing) { vm.holdScanning("edition sheet", editing != null) }
     LaunchedEffect(comparing) { vm.holdScanning("comparison", comparing != null) }
     LaunchedEffect(choosing) { vm.holdScanning("likely cards", choosing != null) }
-    // A deleted or replaced scan closes what was open for it (an undo doesn't reopen it).
-    val shownId = state.lastAdded?.id
-    LaunchedEffect(shownId) {
-        if (editing != shownId) editing = null
-        if (comparing != shownId) comparing = null
+    // A scan gone from the toolbar (deleted, or moved out of the deck) closes what was open for
+    // it; an undo doesn't reopen it.
+    val recentIds = remember(state.recent) { state.recent.map { it.id } }
+    LaunchedEffect(recentIds) {
+        if (editing !in recentIds) editing = null
+        if (comparing !in recentIds) comparing = null
     }
+    // Adds so far, for the check blink.
+    var matched by remember { mutableIntStateOf(0) }
     val unidentifiedToken = state.unidentified?.token
     LaunchedEffect(unidentifiedToken) { if (choosing != unidentifiedToken) choosing = null }
 
@@ -152,6 +156,7 @@ fun ScanScreen(
                 ScanEvent.Added -> {
                     tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    matched++
                 }
                 // No beep: a second beep for the same card would read as a duplicate.
                 ScanEvent.Upgraded -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -179,6 +184,8 @@ fun ScanScreen(
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             StatusBar(state, onBack)
             TargetDeckChip { vm.holdScanning("deck menu", it) }
+            // Up here: the middle of the frame is the overlay icons'.
+            SnackbarHost(snackbar)
             Spacer(Modifier.weight(1f))
             // The Undo offer is state: it shows for as long as the view model keeps it open
             // (also after the screen comes back), in its own host, apart from messages.
@@ -192,15 +199,16 @@ fun ScanScreen(
                     onDismiss = { vm.dismissUnidentified(unidentified.token) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
-            } else state.lastAdded?.let { scan ->
-                ScanToolbar(
-                    scan,
-                    onCompare = { comparing = scan.id },
-                    onEdition = { editing = scan.id },
-                    onFinish = { vm.nextFinish(scan) },
-                    onDelete = { vm.deleteScan(scan.id) },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+            } else if (state.recent.isNotEmpty()) {
+                ScanHistory(state.recent, onBrowse = { vm.holdScanning("earlier scan", it) }) { scan ->
+                    ScanToolbar(
+                        scan,
+                        onCompare = { comparing = scan.id },
+                        onEdition = { editing = scan.id },
+                        onFinish = { vm.nextFinish(scan) },
+                        onDelete = { vm.deleteScan(scan.id) },
+                    )
+                }
             }
             Controls(
                 state = state,
@@ -211,17 +219,16 @@ fun ScanScreen(
                 onDeck = { onOpenDeck(container.decks.target.value) },
             )
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.Center))
+        if (hasCamera) ScanStateOverlay(state.running, matched, Modifier.align(Alignment.Center))
     }
 
-    val shown = state.lastAdded
-    if (shown != null && editing == shown.id) {
+    state.recent.firstOrNull { it.id == editing }?.let { shown ->
         EditionSheet(shown, onPick = { card ->
             editing = null
             container.changePrinting(context, shown, card)
         }, onDismiss = { editing = null })
     }
-    if (shown != null && comparing == shown.id) {
+    state.recent.firstOrNull { it.id == comparing }?.let { shown ->
         ScanVsOriginalDialog(
             shown,
             onPick = { card ->

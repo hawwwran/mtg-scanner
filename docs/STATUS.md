@@ -98,8 +98,13 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
-- A fresh app start re-adds a card already under the box (the repeat guard doesn't outlive
-  the process).
+- Scanner history and overlays (user, 2026-10-16): the toolbar swipes back through the target
+  deck's 30 newest scans to fix one (scanning holds while an earlier one shows, "N back"), and
+  returns to the newest on the next add. Big pause icon while not reading, play blink when it
+  starts, check blink with the beep. A fresh start no longer re-adds the card left under the
+  box: while the scanner keeps seeing the card it added, that scan is saved (`CardInView`), and
+  the next start within 30 min takes it as the card in view; the card leaving clears it.
+  Checked live (two restarts with a card under the box, no add).
 
 ## Next
 

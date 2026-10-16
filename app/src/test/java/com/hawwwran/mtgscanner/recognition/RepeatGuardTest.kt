@@ -117,4 +117,15 @@ class RepeatGuardTest {
         assertFalse(RepeatGuard.isAnotherCopy(Method.NAME_ONLY, earlierPhotoGap = 130, frameGap = 130))
         assertFalse(RepeatGuard.isAnotherCopy(Method.TITLE_AND_DETAILS, earlierPhotoGap = 130, frameGap = 130))
     }
+
+    @Test
+    fun `a scan from before a restart is the card in view, until it leaves`() {
+        guard.recordedEarlier(5, "h1r-24", "Weather the Storm", Method.TITLE_AND_IMAGE)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("h1r-24", "Weather the Storm", Method.TITLE_AND_IMAGE, 0))
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("h1r-24", "Weather the Storm", Method.TITLE_AND_IMAGE, 1))
+        // Something recorded in this run already stands.
+        guard.recorded(6, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        guard.recordedEarlier(5, "h1r-24", "Weather the Storm", Method.TITLE_AND_IMAGE)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+    }
 }

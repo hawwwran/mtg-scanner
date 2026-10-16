@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -116,6 +117,10 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
     fun observeScans(deckId: Long?): Flow<List<ScanEntity>> = scans.observeInDeck(deckId)
 
     fun observeCount(deckId: Long?): Flow<Int> = scans.observeCountInDeck(deckId)
+
+    /** The deck's [limit] newest scans, oldest of them first. */
+    fun observeNewest(deckId: Long?, limit: Int): Flow<List<ScanEntity>> =
+        scans.observeNewestInDeck(deckId, limit).map { it.asReversed() }
 
     suspend fun create(name: String): Long = decks.insert(DeckEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
 
