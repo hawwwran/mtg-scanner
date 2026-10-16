@@ -91,8 +91,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   (`CardInView`, under 30 min) as the card in view (`RepeatGuard.recordedEarlier`), so the card
   left under the box isn't added again.
   `ScanToolbar` shows a scan for quick edits (finish step, edition sheet,
-  delete with Undo: the row goes at once, the photo when the view model's Undo offer runs out;
-  files left by a killed app are swept at launch); the scanner holds
+  delete with Undo: the scan goes to Recently deleted at once, the view model's Undo offer
+  brings it back for a moment, the bin later); the scanner holds
   (`holdScanning`, per holder) while a picker or sheet is open.
 - Likely cards (`docs/plans/likely-cards.md`): `CardRecognizer.alternatives` gathers what a
   photo may show (titles read, the set line's card, `VisualMatcher.lookalikes`: the picture's
@@ -106,7 +106,16 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   the scan's card) and keeps `<photo>-card.jpg` next to it. `ui/decks` (deck list, a deck's cards with the sort bar and swipe-to-delete, `DeckPicker`), `ui/detail`: Compose screens.
   A swipe-to-delete row uses a plain `remember`ed `SwipeToDismissBoxState`:
   `rememberSwipeToDismissBoxState` is saved per list key, and a row brought back by Undo (same
-  id) came back swiped and was deleted again at once.
+  id) came back swiped and was deleted again at once. It deletes only from right to left past
+  40 % of the row: M3 also dismisses on any quick flick, which deleted cards when a scroll
+  drifted sideways, so `confirmValueChange` vetoes a release short of the distance.
+- Deleting a card (swipe, the scanner's trash, the detail screen) moves it to Recently deleted
+  (`ScanRepository.remove`: a `trash` row with the scan as a backup's JSON, its files kept);
+  Undo and the bin's Restore put it back with its id (`restore`, into Unsorted if its deck is
+  gone: the deck is looked up first, since a failed insert caught inside the transaction rolls
+  the whole restore back silently); entries go after `TRASH_DAYS` or when emptied
+  (`purgeOldTrash` at launch, `emptyTrash`). The bin stores a scan as a `BackupScan`, so a new
+  `ScanEntity` column goes there too. Deleting a deck still deletes its cards for good.
   Work that must outlive a screen (refresh, deck changes, deletes) runs through
   `AppContainer.inBackground`.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and
@@ -186,7 +195,7 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 4 (deck parts); Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 5 (4: deck parts, 5: the `trash` table); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

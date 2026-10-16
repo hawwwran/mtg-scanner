@@ -36,6 +36,7 @@ import com.hawwwran.mtgscanner.BuildConfig
 import com.hawwwran.mtgscanner.data.Backup
 import com.hawwwran.mtgscanner.data.Backups
 import com.hawwwran.mtgscanner.data.Money
+import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.decks.ZIP
 import com.hawwwran.mtgscanner.ui.decks.ZIP_TYPES
@@ -54,7 +55,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val container = rememberContainer()
     val backups = container.backups
@@ -114,6 +115,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Action("Import…", "A deck file comes back as its deck; a full backup replaces or adds to what is here") {
                 importFile.launch(ZIP_TYPES)
             }
+            Action("Recently deleted", "Cards deleted in the last $TRASH_DAYS days, to restore") { onTrash() }
 
             Section("About")
             Info("Image database", index?.let { "${"%,d".format(it.size)} card faces, built ${it.builtAt.take(10)}" } ?: "not installed")

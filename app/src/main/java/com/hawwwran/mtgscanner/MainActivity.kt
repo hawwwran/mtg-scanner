@@ -17,6 +17,7 @@ import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
 import com.hawwwran.mtgscanner.ui.settings.SettingsScreen
+import com.hawwwran.mtgscanner.ui.settings.TrashScreen
 import com.hawwwran.mtgscanner.ui.theme.MtgScannerTheme
 
 class MainActivity : ComponentActivity() {
@@ -49,7 +50,8 @@ private fun AppNavigation() {
                 onSettings = { nav.navigate("settings") },
             )
         }
-        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onTrash = { nav.navigate("trash") }) }
+        composable("trash") { TrashScreen(onBack = { nav.popBackStack() }) }
         composable("scan") {
             ScanScreen(
                 onBack = { nav.popBackStack() },

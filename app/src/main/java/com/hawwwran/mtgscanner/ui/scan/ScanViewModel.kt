@@ -524,8 +524,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private var deleteTokens = 0L
 
     /**
-     * A false match: the row goes at once, its files when the Undo offer runs out. Only the
-     * newest delete is offered; a newer one ends the older offer.
+     * A false match: the scan goes to Recently deleted at once, with an Undo offer for a moment
+     * (the bin restores it later). Only the newest delete is offered; a newer one ends the older offer.
      */
     fun deleteScan(id: Long) {
         viewModelScope.launch {
@@ -558,11 +558,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(undo = pending?.let { p -> UndoOffer(p.scan, p.token) }) }
     }
 
-    /** The offer ends unused: the scan's files go. */
+    /** The offer ends unused: the scan stays in Recently deleted. */
     private fun endOffer(pending: PendingDelete) {
         if (pendingDelete === pending) offer(null)
         pending.timer.cancel()
-        discard(pending.scan)
     }
 
     fun undoDelete(token: Long) {
@@ -585,14 +584,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // Star lines read while it was gone went nowhere (no row to add them to).
                 scans.addStarLines(pending.scan.id, stars.linesOf(epoch))
             } catch (e: SQLiteException) {
-                // The files stay: the launch sweep removes them if the row never comes back.
+                // It stays in Recently deleted, from where it can be restored.
                 _events.emit(ScanEvent.Message("Couldn't restore ${pending.scan.name}: ${e.message}"))
             }
         }
-    }
-
-    private fun discard(scan: ScanEntity) {
-        container.appScope.launch { scans.discardFiles(scan) }
     }
 
     /** The finish chip: the printing's next finish (non-foil, foil, etched as it has them). */
@@ -610,8 +605,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         analyzer.enabled = false
         analysisExecutor.shutdown()
-        // An Undo offer still open dies with the screen: then it's gone for good.
-        pendingDelete?.let { discard(it.scan) }
     }
 
     private companion object {

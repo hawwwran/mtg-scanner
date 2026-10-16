@@ -54,7 +54,7 @@ class AppContainer(app: Application) {
     val likelyCards = LikelyCards(recognizer)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
-        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4)
+        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5)
         .build()
     private val photoDir = File(app.filesDir, "scans")
     val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)
@@ -88,7 +88,10 @@ class AppContainer(app: Application) {
         appScope.launch { rates.keepFresh() }
         appScope.launch { scans.backfillColorIdentity() }
         appScope.launch { decks.validateTarget() }
-        appScope.launch { scans.sweepOrphanFiles() }
+        appScope.launch {
+            scans.purgeOldTrash()
+            scans.sweepOrphanFiles()
+        }
         appScope.launch {
             visual.initialize()
             CardDbUpdater(http, visual, BuildConfig.CARDDB_URL).update()

@@ -98,6 +98,14 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
+- Recently deleted, safer swipe, mana symbols (user, 2026-10-16: a card deleted by accident
+  while scrolling). A deleted card goes to a bin (DB v5, migrated on the phone after a rehearsal
+  on a copy), restorable from Settings for 30 days; Undo stays. Swiping deletes only from right
+  to left past 40 % of the row, however fast (a quick short flick deleted before). The decks
+  list shows Scryfall's mana symbols, bundled in assets/symbols. Checked on the phone (short
+  flicks keep the card, a full swipe deletes, Undo and the bin restore, a card whose deck was
+  deleted comes back into Unsorted, Empty clears it). Also: deleting a deck from its own screen
+  now returns to the list (the screen stayed open, empty).
 - Deck parts and add by name (user, 2026-10-16). A scan is in a deck's main, side or maybe part
   (DB v4, migrated on the phone: 706 scans kept); the scanner's toggle beside "Into: deck" picks
   the part new cards go to (none for Unsorted), the deck screen lists the parts apart with

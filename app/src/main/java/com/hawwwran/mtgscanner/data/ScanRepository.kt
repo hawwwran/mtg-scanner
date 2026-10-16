@@ -8,6 +8,7 @@ import androidx.core.graphics.scale
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.db.TrashEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.FrameReading
 import com.hawwwran.mtgscanner.recognition.Method
@@ -18,11 +19,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -43,6 +47,7 @@ class ScanRepository(
     private val freshCards: (Collection<String>) -> Flow<List<ScryfallCard>>,
 ) {
     private val dao = db.scans()
+    private val trash = db.trash()
 
     /** Read-modify-write updates of one scan (upgrade, changePrinting) mustn't interleave. */
     private val updates = Mutex()
@@ -259,12 +264,68 @@ class ScanRepository(
         if (!known.containsAll(lines)) dao.setStarLines(scan.id, StarLine.joinAll(known + lines))
     }
 
-    suspend fun delete(id: Long) {
-        remove(id)?.let { discardFiles(it) }
+    /**
+     * Moves the scan to Recently deleted: its row goes, its files stay until it is restored
+     * ([restore]), the bin is emptied or the entry is [TRASH_DAYS] days old ([purgeTrash]).
+     * Returns the scan as it was.
+     */
+    suspend fun remove(id: Long): ScanEntity? = updates.withLock {
+        db.withTransaction {
+            dao.get(id)?.also { scan ->
+                trash.insert(TrashEntity(scan.id, System.currentTimeMillis(), scan.deckId, scan.photoPath, trashJson.encodeToString(BackupScan.serializer(), scan.toBackup(null, ""))))
+                dao.delete(id)
+            }
+        }
     }
 
-    /** Deletes the row but keeps its files, so an undo can [restore] it; else [discardFiles]. */
-    suspend fun remove(id: Long): ScanEntity? = updates.withLock { dao.get(id)?.also { dao.delete(id) } }
+    /** A deleted card as the bin lists it; its [scan] has its own id, deck and photo again. */
+    class Trashed(val scan: ScanEntity, val deletedAt: Long)
+
+    /** Decoded off the main thread; an entry that won't decode is left out (and logged), not a crash. */
+    fun observeTrash(): Flow<List<Trashed>> = trash.observeAll().map { entries -> entries.mapNotNull(::trashed) }.flowOn(Dispatchers.Default)
+
+    private fun trashed(entry: TrashEntity): Trashed? = try {
+        Trashed(
+            trashJson.decodeFromString(BackupScan.serializer(), entry.data).toEntity(entry.deckId, entry.photoPath).copy(id = entry.scanId),
+            entry.deletedAt,
+        )
+    } catch (e: SerializationException) {
+        Log.w(TAG, "Recently deleted entry ${entry.scanId} unreadable", e)
+        null
+    } catch (e: IllegalArgumentException) {
+        Log.w(TAG, "Recently deleted entry ${entry.scanId} unreadable", e)
+        null
+    }
+
+    /**
+     * Back from the bin; returns the deck it went into ([Unsorted] for none, also when its deck is
+     * gone), null when it is no longer there (restored or emptied meanwhile).
+     */
+    suspend fun restoreFromTrash(scanId: Long): Restored? = updates.withLock {
+        // Read and restored under one lock: a second tap finds it gone instead of failing the insert.
+        val scan = trash.get(scanId)?.let(::trashed)?.scan ?: return@withLock null
+        restoreLocked(scan)
+    }
+
+    /** Where a restored card went: its deck's name, or null for Unsorted. */
+    class Restored(val deckName: String?)
+
+    /** Entries older than [TRASH_DAYS] days go for good with their files; at launch, best effort. */
+    suspend fun purgeOldTrash() {
+        try {
+            purge(System.currentTimeMillis() - TRASH_DAYS * 86_400_000L)
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "Recently deleted not purged", e)
+        }
+    }
+
+    /** Every entry goes for good with its files (the user emptied the bin); failures propagate. */
+    suspend fun emptyTrash() = purge(Long.MAX_VALUE)
+
+    private suspend fun purge(before: Long) {
+        val gone = updates.withLock { db.withTransaction { trash.olderThan(before).onEach { trash.delete(it.scanId) } } }
+        withContext(Dispatchers.IO) { gone.flatMap { scanFiles(it.photoPath) }.forEach { it.delete() } }
+    }
 
     /**
      * [block] in one transaction under the update lock: an import's deletes and inserts don't
@@ -272,25 +333,29 @@ class ScanRepository(
      */
     suspend fun <T> inTransaction(block: suspend () -> T): T = updates.withLock { db.withTransaction { block() } }
 
-    /** Puts a removed scan back as it was, same id; in Unsorted if its deck went meanwhile. */
+    /** Puts a removed scan back as it was, same id, out of the bin; in Unsorted if its deck went meanwhile. */
     suspend fun restore(scan: ScanEntity) {
-        updates.withLock {
-            try {
-                dao.insert(scan)
-            } catch (e: SQLiteConstraintException) {
-                if (scan.deckId == null) throw e
-                dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
-            }
-        }
+        updates.withLock { restoreLocked(scan) }
+    }
+
+    private suspend fun restoreLocked(scan: ScanEntity): Restored = db.withTransaction {
+        // The deck looked up first, not a failed insert caught: inside a transaction that failure
+        // would roll the whole restore back without a word.
+        val deck = scan.deckId?.let { db.decks().get(it) }
+        dao.insert(if (deck == null) scan.copy(deckId = null, board = Board.MAIN.name) else scan)
+        trash.delete(scan.id)
+        Restored(deck?.name)
     }
 
     /**
-     * Deletes files no scan points to: a delete whose Undo offer was cut short by the app being
-     * killed leaves them. Only old ones: a photo is saved just before its row is inserted.
+     * Deletes files no scan and no Recently deleted entry points to: a photo saved for a scan whose
+     * insert then failed, or one an import staged and never used. Only old ones: a photo is saved
+     * just before its row is inserted.
      */
     suspend fun sweepOrphanFiles() {
         val kept = try {
-            dao.photoPaths().flatMap(::scanFiles).map { it.absolutePath }.toHashSet()
+            // The bin's photos are kept too, for a restore.
+            (dao.photoPaths() + trash.photoPaths()).flatMap(::scanFiles).map { it.absolutePath }.toHashSet()
         } catch (e: SQLiteException) {
             Log.w(TAG, "Orphan sweep skipped", e)
             return
@@ -302,8 +367,6 @@ class ScanRepository(
                 .forEach { it.delete() }
         }
     }
-
-    suspend fun discardFiles(scan: ScanEntity) = withContext(Dispatchers.IO) { scanFiles(scan.photoPath).forEach { it.delete() } }
 
     private fun savePhoto(photo: Bitmap): File {
         photoDir.mkdirs()
@@ -323,8 +386,12 @@ class ScanRepository(
         const val TAG = "ScanRepository"
         const val MAX_PHOTO_SIDE = 2000
         const val ORPHAN_MIN_AGE_MS = 10 * 60_000L
+        val trashJson = Json { ignoreUnknownKeys = true }
     }
 }
+
+/** How long Recently deleted keeps a card. */
+const val TRASH_DAYS = 30L
 
 /** How the stored match was made, if the name still exists. */
 val ScanEntity.methodEnum: Method? get() = Method.entries.firstOrNull { it.name == method }

@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.Finish
+import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
@@ -187,10 +188,15 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this scan?") },
+            text = { Text("It goes to Recently deleted (in Settings), where it can be restored for $TRASH_DAYS days.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    val done = container.inBackground(context, "Couldn't delete the scan") { repo.delete(id) }
+                    val done = container.inBackground(context, "Couldn't delete the scan") {
+                        // Already gone (deleted elsewhere meanwhile) is done too: the screen closes.
+                        repo.remove(id)
+                        Unit
+                    }
                     scope.launch { if (done.await() != null && isShown()) onBack() }
                 }) { Text("Delete") }
             },

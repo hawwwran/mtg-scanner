@@ -1,7 +1,5 @@
 package com.hawwwran.mtgscanner.ui.decks
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -31,11 +29,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.ui.count
@@ -44,20 +45,29 @@ import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import kotlinx.coroutines.launch
 
-/** The five colors as mana-symbol-like dots, in WUBRG order; a grey one for colorless. */
+/**
+ * The colors as their mana symbols, in WUBRG order; the colorless symbol for a colorless deck.
+ * Scryfall's symbol SVGs, bundled (assets/symbols), so they show offline; a dot of the color
+ * stands in while one loads.
+ */
 @Composable
-fun ColorPips(colors: String, colorless: Boolean, size: Dp = 14.dp) {
+fun ColorPips(colors: String, colorless: Boolean, size: Dp = 18.dp) {
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         val shown = if (colors.isEmpty() && colorless) "C" else colors
         shown.forEach { c ->
-            Box(
-                Modifier.size(size)
-                    .background(PIP_COLORS[c] ?: Color.Gray, CircleShape)
-                    .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape),
+            val dot = ColorPainter(PIP_COLORS[c] ?: Color.Gray)
+            AsyncImage(
+                model = "file:///android_asset/symbols/$c.svg",
+                contentDescription = COLOR_NAMES[c],
+                placeholder = dot,
+                error = dot,
+                modifier = Modifier.size(size).clip(CircleShape),
             )
         }
     }
 }
+
+private val COLOR_NAMES = mapOf('W' to "white", 'U' to "blue", 'B' to "black", 'R' to "red", 'G' to "green", 'C' to "colorless")
 
 // Close to the colors of the printed mana symbols.
 private val PIP_COLORS = mapOf(

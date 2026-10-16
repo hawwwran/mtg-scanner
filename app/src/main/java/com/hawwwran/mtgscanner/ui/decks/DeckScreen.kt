@@ -38,7 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -46,6 +45,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -56,7 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,6 +80,7 @@ import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
 import com.hawwwran.mtgscanner.ui.search.AddByNameDialog
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -94,6 +97,12 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val decks = container.decks
     val deckFlow = remember(deckId) { deckId?.let { decks.observe(it) } ?: flowOf(null) }
     val deck: DeckEntity? by deckFlow.collectAsStateWithLifecycle(initialValue = null)
+    // The deck gone (deleted here or elsewhere): back to the list. Not before it was read once:
+    // null is also the flow's start. The delete dialog can't do this itself, it closes first.
+    var deckSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(deck) {
+        if (deck != null) deckSeen = true else if (deckSeen) onBack()
+    }
     val scansFlow = remember(deckId) { decks.observeScans(deckId) }
     // Null until the first read, so the empty state doesn't flash.
     val loaded by scansFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -109,8 +118,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val files = rememberDeckFiles()
 
     /**
-     * A swiped-away card: the row goes at once, its photo when the Undo offer ends unused (a newer
-     * delete ends it, so does leaving the screen). False when it couldn't be deleted.
+     * A swiped-away card goes to Recently deleted at once, with an Undo offer at the bottom (the
+     * bin in Settings restores it later). False when it couldn't be deleted.
      */
     suspend fun deleteWithUndo(scan: ScanEntity): Boolean {
         val removed = try {
@@ -121,16 +130,9 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
         } ?: return false
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            var restoring = false
-            try {
-                val result = snackbar.showSnackbar("Deleted ${removed.name}", actionLabel = "Undo", duration = SnackbarDuration.Long)
-                if (result == SnackbarResult.ActionPerformed) {
-                    restoring = true
-                    // A failed restore leaves the files to the launch sweep.
-                    container.inBackground(context, "Couldn't restore ${removed.name}") { container.scans.restore(removed) }
-                }
-            } finally {
-                if (!restoring) container.appScope.launch { container.scans.discardFiles(removed) }
+            val result = snackbar.showSnackbar("Deleted ${removed.name}", actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) {
+                container.inBackground(context, "Couldn't restore ${removed.name}") { container.scans.restore(removed) }
             }
         }
         return true
@@ -286,6 +288,8 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
     }
 }
 
+private const val SWIPE_TO_DELETE = 0.4f
+
 @Composable
 private fun PartHeader(board: Board, cards: Int, total: String) {
     Row(
@@ -329,16 +333,35 @@ private fun SortBar(sort: DeckSort, onTap: (SortKey) -> Unit) {
     }
 }
 
-/** Swiped either way, [content] uncovers red with a trash icon; [onDelete] false puts it back. */
+/**
+ * Swiped from right to left past [SWIPE_TO_DELETE] of its width, [content] uncovers red with a
+ * trash icon; [onDelete] false puts it back. One way and that far, however fast: the default
+ * (either way, 56 dp, or any quick flick) deleted a card when a scroll drifted sideways.
+ */
+@Suppress("DEPRECATION") // the constructor taking confirmValueChange: the only way to veto a flick
 @Composable
 private fun SwipeToDelete(onDelete: suspend () -> Boolean, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    var width by remember { mutableFloatStateOf(0f) }
     // Not rememberSwipeToDismissBoxState: that one is saved per list key, so a row brought back
     // by Undo (same id) came back swiped and was deleted again at once.
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
+    val state = remember {
+        lateinit var swipe: SwipeToDismissBoxState
+        swipe = SwipeToDismissBoxState(
+            SwipeToDismissBoxValue.Settled,
+            density,
+            // A flick fast enough dismisses at any distance: only how far it went counts here.
+            confirmValueChange = { target ->
+                target == SwipeToDismissBoxValue.Settled || abs(swipe.requireOffset()) >= width * SWIPE_TO_DELETE
+            },
+            positionalThreshold = { total -> total * SWIPE_TO_DELETE },
+        )
+        swipe
+    }
     val scope = rememberCoroutineScope()
     SwipeToDismissBox(
         state = state,
+        modifier = Modifier.onSizeChanged { width = it.width.toFloat() },
         backgroundContent = {
             val direction = state.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
@@ -350,6 +373,7 @@ private fun SwipeToDelete(onDelete: suspend () -> Boolean, content: @Composable 
                 }
             }
         },
+        enableDismissFromStartToEnd = false,
         onDismiss = { scope.launch { if (!onDelete()) state.reset() } },
     ) {
         // Opaque, or the red would show through the row.

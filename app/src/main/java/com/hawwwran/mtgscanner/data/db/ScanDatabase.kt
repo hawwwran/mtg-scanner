@@ -173,6 +173,41 @@ data class DeckCard(
     override val finishByHand: String?,
 ) : PricedCopy
 
+/**
+ * A deleted scan, kept until restored, emptied or [com.hawwwran.mtgscanner.data.TRASH_DAYS] days old: [scanId] its id (given back on
+ * restore), [data] its other columns as a backup's JSON, [deckId] the deck it was in (no foreign
+ * key: the deck may go meanwhile), [photoPath] its photo, which stays on disk meanwhile.
+ */
+@Entity(tableName = "trash")
+data class TrashEntity(
+    @PrimaryKey val scanId: Long,
+    val deletedAt: Long,
+    val deckId: Long?,
+    val photoPath: String,
+    val data: String,
+)
+
+@Dao
+interface TrashDao {
+    @Insert
+    suspend fun insert(entry: TrashEntity)
+
+    @Query("SELECT * FROM trash WHERE scanId = :scanId")
+    suspend fun get(scanId: Long): TrashEntity?
+
+    @Query("DELETE FROM trash WHERE scanId = :scanId")
+    suspend fun delete(scanId: Long)
+
+    @Query("SELECT * FROM trash ORDER BY deletedAt DESC")
+    fun observeAll(): Flow<List<TrashEntity>>
+
+    @Query("SELECT * FROM trash WHERE deletedAt < :before")
+    suspend fun olderThan(before: Long): List<TrashEntity>
+
+    @Query("SELECT photoPath FROM trash")
+    suspend fun photoPaths(): List<String>
+}
+
 @Dao
 interface DeckDao {
     @Insert
@@ -200,11 +235,13 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class], version = 4)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 5)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
     abstract fun decks(): DeckDao
+
+    abstract fun trash(): TrashDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -226,6 +263,16 @@ abstract class ScanDatabase : RoomDatabase() {
                 // Prices were fetched while scanning.
                 db.execSQL("ALTER TABLE scans ADD COLUMN pricesAt INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE scans SET pricesAt = createdAt")
+            }
+        }
+
+        /** Recently deleted cards. The SQL is Room's own (schemas/5.json). */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `trash` (`scanId` INTEGER NOT NULL, `deletedAt` INTEGER NOT NULL, `deckId` INTEGER, " +
+                        "`photoPath` TEXT NOT NULL, `data` TEXT NOT NULL, PRIMARY KEY(`scanId`))",
+                )
             }
         }
 
