@@ -114,6 +114,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   detection, hashing and search; `CardDbUpdater` installs new databases from
   `BuildConfig.CARDDB_URL` (empty = off). `MatScope` releases OpenCV Mats: their pixels are
   native memory the GC doesn't account for.
+- Prices show through `Pricing` (`AppContainer.pricing`: the currency from `Settings` and the
+  `ExchangeRates`), never a market's column directly: totals, sorting, the toolbar and rows.
+  The detail screen also lists both markets' own prices.
 - `AppContainer`: hand-wired singletons, no DI framework. The shared OkHttp client sets the
   Scryfall User-Agent for API and image (Coil) requests.
 

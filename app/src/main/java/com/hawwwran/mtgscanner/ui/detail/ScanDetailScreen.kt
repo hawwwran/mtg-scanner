@@ -50,20 +50,20 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
-import com.hawwwran.mtgscanner.ui.formatEur
+import com.hawwwran.mtgscanner.data.Money
+import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.ui.formatPriceAge
-import com.hawwwran.mtgscanner.ui.formatUsd
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
 import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import com.hawwwran.mtgscanner.ui.rememberNow
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -221,6 +221,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         owned != Finish.NONFOIL && s.starRead -> " (★ on the bottom line)"
         else -> ""
     }
+    val pricing by rememberContainer().pricing.collectAsStateWithLifecycle()
     val titleCheck = when (s.nameAgrees) {
         true -> "matches"
         false -> "DIFFERS: check the match"
@@ -230,8 +231,9 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         "Set" to "${s.setName} (${s.setCode.uppercase()}) #${s.collectorNumber}",
         "Language / rarity" to "${s.lang.uppercase()} · ${s.rarity}",
         "Finish" to finish,
-        "Cardmarket" to prices(owned, s.pricesEur, ::formatEur),
-        "TCGplayer" to prices(owned, s.pricesUsd, ::formatUsd),
+        "Price" to (pricing.of(s)?.let(pricing::format) ?: "–"),
+        "Cardmarket" to prices(owned, s.pricesEur, Pricing(Money.EUR, null)::format),
+        "TCGplayer" to prices(owned, s.pricesUsd, Pricing(Money.USD, null)::format),
         "Prices fetched" to formatPriceAge(s.pricesAt, now),
         "Recognised via" to method,
         "Title check" to titleCheck,

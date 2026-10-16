@@ -26,15 +26,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.recognition.CardChoice
-import com.hawwwran.mtgscanner.ui.formatEur
 import com.hawwwran.mtgscanner.ui.formatPriceAge
-import com.hawwwran.mtgscanner.ui.formatUsd
 import com.hawwwran.mtgscanner.ui.printing.SetIcon
+import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
 
 /**
@@ -89,7 +89,8 @@ fun ScanToolbar(
                     )
                 }
                 val now by rememberNow()
-                val price = scan.priceEurOwned?.let(::formatEur) ?: scan.priceUsdOwned?.let(::formatUsd)
+                val pricing by rememberContainer().pricing.collectAsStateWithLifecycle()
+                val price = pricing.of(scan)?.let(pricing::format)
                 val method = scan.methodEnum
                 // The old banner's warning stays: a printing the text didn't pin down is worth a look.
                 val note = when {

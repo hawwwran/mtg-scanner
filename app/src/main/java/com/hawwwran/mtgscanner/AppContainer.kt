@@ -8,7 +8,10 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import com.hawwwran.mtgscanner.data.DeckRepository
+import com.hawwwran.mtgscanner.data.ExchangeRates
+import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.ScanRepository
+import com.hawwwran.mtgscanner.data.Settings
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
@@ -17,13 +20,17 @@ import com.hawwwran.mtgscanner.recognition.LikelyCards
 import com.hawwwran.mtgscanner.vision.CardCrops
 import com.hawwwran.mtgscanner.vision.CardDbUpdater
 import com.hawwwran.mtgscanner.vision.VisualDatabase
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.opencv.android.OpenCVLoader
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 /** Hand-wired singletons; the app is small enough not to need a DI framework. */
 class AppContainer(app: Application) {
@@ -53,6 +60,18 @@ class AppContainer(app: Application) {
         .build()
     val scans = ScanRepository(db, File(app.filesDir, "scans"), appScope, scryfall::freshCards)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE))
+    val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
+    val rates = ExchangeRates(
+        // The shared client's interceptor names it to Scryfall; the rates come from elsewhere.
+        http.newBuilder().apply { interceptors().clear() }
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", "MtgScanner/0.1").build()) }
+            .build(),
+        File(app.filesDir, "rates.json"),
+    )
+
+    /** How every price shows: the chosen currency, converted with the latest rates. */
+    val pricing: StateFlow<Pricing> = combine(settings.money, rates.rates) { money, rates -> Pricing(money, rates) }
+        .stateIn(appScope, SharingStarted.Eagerly, Pricing(settings.money.value, null))
 
     init {
         check(OpenCVLoader.initLocal()) { "OpenCV native library failed to load" }
@@ -65,6 +84,7 @@ class AppContainer(app: Application) {
                 .build()
         }
         appScope.launch { catalog.keepFresh() }
+        appScope.launch { rates.keepFresh() }
         appScope.launch { scans.backfillColorIdentity() }
         appScope.launch { decks.validateTarget() }
         appScope.launch { scans.sweepOrphanFiles() }

@@ -63,13 +63,13 @@ interface PricedCopy {
 }
 
 /**
- * What a list of copies adds up to: [eur] sums the owned finishes' prices, [unpriced] copies
- * have none in EUR (etched), [oldestPricesAt] is the oldest fetch (null when empty).
+ * What a list of copies adds up to: [total] sums the owned finishes' prices as [price] gives
+ * them, [unpriced] copies have none, [oldestPricesAt] is the oldest fetch (null when empty).
  */
-class PriceTotals(copies: List<PricedCopy>) {
+class PriceTotals(copies: List<PricedCopy>, price: (PricedCopy) -> Double?) {
     val owned: List<Finish> = copies.map { it.finish }
-    private val prices = copies.mapIndexed { i, copy -> copy.pricesEur[owned[i]] }
-    val eur: Double = prices.sumOf { it ?: 0.0 }
+    val prices: List<Double?> = copies.map(price)
+    val total: Double = prices.sumOf { it ?: 0.0 }
     val unpriced: Int = prices.count { it == null }
     val oldestPricesAt: Long? = copies.minOfOrNull { it.pricesAt }
 }

@@ -98,6 +98,11 @@ Last updated: 2026-10-16
   show their own printing's art by 60+ bits (the real Forest pair: 163 and 167); a misread
   being corrected fails that, and without a verdict it is a correction as before.
   Live: the user's two Forests, rescanned the same way, are two scans (HOU 189, DDU 31).
+- Settings (user, 2026-10-16; cog on the decks list): currency EUR / USD / GBP / CZK, the
+  system's by default (else USD); EUR shows Cardmarket, USD TCGplayer, GBP and CZK Cardmarket
+  converted at the ECB's rates (Frankfurter, cached in `rates.json`, refreshed after 12 h); a
+  market's missing price comes from the other converted. Beep and vibration switches; image
+  database and card list info. Checked on the phone (cs-CZ: CZK).
 - Scanner history and overlays (user, 2026-10-16): the toolbar swipes back through the target
   deck's 30 newest scans to fix one (scanning holds while an earlier one shows, "N back"), and
   returns to the newest on the next add. Big pause icon while not reading, play blink when it

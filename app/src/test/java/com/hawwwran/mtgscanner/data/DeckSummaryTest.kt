@@ -11,6 +11,10 @@ import org.junit.Test
 class DeckSummaryTest {
 
     private val elves = DeckEntity(id = 1, name = "Elves", createdAt = 2)
+
+    /** In Cardmarket's euros, as Pricing gives them for EUR when every card has one. */
+    private fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>) =
+        com.hawwwran.mtgscanner.data.summarize(decks, scans) { it.priceEurOwned }
     private val artifacts = DeckEntity(id = 2, name = "Artifacts", createdAt = 1)
 
     private fun scan(deck: Long?, identity: String?, eur: Double? = 1.0, finishes: String = "nonfoil,foil", pricesAt: Long = 0) = DeckCard(
@@ -37,7 +41,7 @@ class DeckSummaryTest {
         val etched = scan(1, "G", eur = null, finishes = "etched")
         val s = summarize(listOf(elves), listOf(scan(1, "G", eur = 2.5), scan(1, "G", eur = 0.5), etched)).last()
         assertEquals(3, s.cards)
-        assertEquals(3.0, s.priceEur, 1e-9)
+        assertEquals(3.0, s.price, 1e-9)
         assertEquals(1, s.unpriced)
     }
 

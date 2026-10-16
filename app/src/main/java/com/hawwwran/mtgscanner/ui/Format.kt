@@ -2,11 +2,6 @@ package com.hawwwran.mtgscanner.ui
 
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
-
-fun formatEur(value: Double): String = "€" + String.format(Locale.ROOT, "%.2f", value)
-
-fun formatUsd(value: Double): String = "$" + String.format(Locale.ROOT, "%.2f", value)
 
 /** How old a price is, short: "now", "12 min ago", "3 h ago", "2 d ago", then the date. */
 fun formatPriceAge(at: Long, now: Long = System.currentTimeMillis()): String =

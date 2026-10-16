@@ -47,8 +47,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +68,6 @@ import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.sortScans
 import com.hawwwran.mtgscanner.ui.count
-import com.hawwwran.mtgscanner.ui.formatEur
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
 import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
@@ -95,8 +94,9 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     // Null until the first read, so the empty state doesn't flash.
     val loaded by scansFlow.collectAsStateWithLifecycle(initialValue = null)
     val sort by decks.sort.collectAsStateWithLifecycle()
-    val scans = remember(loaded, sort) { sortScans(loaded.orEmpty(), sort) }
-    val totals = remember(scans) { PriceTotals(scans) }
+    val pricing by container.pricing.collectAsStateWithLifecycle()
+    val scans = remember(loaded, sort, pricing) { sortScans(loaded.orEmpty(), sort, pricing::of) }
+    val totals = remember(scans, pricing) { PriceTotals(scans, pricing::of) }
     val now by rememberNow()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -142,8 +142,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                             Text(if (deckId == null) "Unsorted" else deck?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (loaded != null) {
                                 Text(
-                                    "${count(scans.size, "card")} · ${formatEur(totals.eur)}" +
-                                        (if (totals.unpriced > 0) " (+${totals.unpriced} without €)" else "") +
+                                    "${count(scans.size, "card")} · ${pricing.format(totals.total)}" +
+                                        (if (totals.unpriced > 0) " (+${totals.unpriced} without a price)" else "") +
                                         (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
@@ -198,7 +198,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
             LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
                 itemsIndexed(scans, key = { _, scan -> scan.id }) { i, scan ->
                     SwipeToDelete(onDelete = { deleteWithUndo(scan) }) {
-                        ScanRow(scan, totals.owned[i], now, onClick = { onOpenScan(scan.id) })
+                        ScanRow(scan, totals.owned[i], totals.prices[i]?.let(pricing::format), now, onClick = { onOpenScan(scan.id) })
                     }
                     HorizontalDivider()
                 }
@@ -212,7 +212,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
 }
 
 @Composable
-private fun ScanRow(scan: ScanEntity, finish: Finish, now: Long, onClick: () -> Unit) {
+private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long, onClick: () -> Unit) {
     val crops = rememberContainer().crops
     // The card cut out of the photo, made while the row is shown and kept; the photo meanwhile.
     val made = remember(scan.photoPath, scan.name) { crops.existing(scan) }
@@ -250,7 +250,7 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, now: Long, onClick: () -> 
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(scan.pricesEur[finish]?.let(::formatEur) ?: "–", style = MaterialTheme.typography.titleSmall)
+            Text(price ?: "–", style = MaterialTheme.typography.titleSmall)
             Text(formatPriceAge(scan.pricesAt, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

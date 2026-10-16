@@ -110,6 +110,8 @@ fun ScanScreen(
         onDispose { vm.hidden() }
     }
     val snackbar = remember { SnackbarHostState() }
+    val beep by container.settings.beep.collectAsStateWithLifecycle()
+    val vibrate by container.settings.vibrate.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val tone = remember { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }
     DisposableEffect(Unit) { onDispose { tone.release() } }
@@ -154,12 +156,12 @@ fun ScanScreen(
         vm.events.collect { event ->
             when (event) {
                 ScanEvent.Added -> {
-                    tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
-                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    if (beep) tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+                    if (vibrate) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     matched++
                 }
                 // No beep: a second beep for the same card would read as a duplicate.
-                ScanEvent.Upgraded -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                ScanEvent.Upgraded -> if (vibrate) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                 is ScanEvent.OpenScan -> onOpenScan(event.id)
                 // showSnackbar suspends until dismissed; launched separately so it can't delay
                 // the next Added beep. A newer message replaces the one on screen.

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -38,9 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawwwran.mtgscanner.data.DeckSummary
+import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.ui.count
-import com.hawwwran.mtgscanner.ui.formatEur
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
@@ -55,12 +56,15 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan: () -> Unit) {
+fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     val container = rememberContainer()
-    val summariesFlow = remember { container.decks.observeSummaries() }
+    val summariesFlow = remember { container.decks.observeSummaries(container.pricing) }
     // Null until the first read, so an empty state doesn't flash.
-    val summaries by summariesFlow.collectAsStateWithLifecycle(initialValue = null)
+    val priced by summariesFlow.collectAsStateWithLifecycle(initialValue = null)
+    val summaries = priced?.second
+    // The sums' own: the chosen currency can be newer than the sums still being worked out.
+    val pricing = priced?.first ?: container.pricing.value
     val now by rememberNow()
     val scope = rememberCoroutineScope()
     val isShown = rememberIsShown()
@@ -77,8 +81,8 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
                         summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
                             val unpriced = rows.sumOf { it.unpriced }
                             Text(
-                                "All: ${count(rows.sumOf { it.cards }, "card")} · ${formatEur(rows.sumOf { it.priceEur })}" +
-                                    if (unpriced > 0) " (+$unpriced without €)" else "",
+                                "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(rows.sumOf { it.price })}" +
+                                    if (unpriced > 0) " (+$unpriced without a price)" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -88,6 +92,7 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
                 },
                 actions = {
                     IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                 },
             )
         },
@@ -104,11 +109,12 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
             items(rows, key = { it.deck?.id ?: UNSORTED_ID }) { summary ->
                 if (summary.deck == null) {
-                    UnsortedRow(summary, now, onClick = { onOpenDeck(null) }, onScan = { onScanInto(null) })
+                    UnsortedRow(summary, now, pricing, onClick = { onOpenDeck(null) }, onScan = { onScanInto(null) })
                 } else {
                     DeckRow(
                         summary,
                         now,
+                        pricing,
                         onClick = { onOpenDeck(summary.deck.id) },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
@@ -134,7 +140,7 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
 }
 
 @Composable
-private fun DeckRow(summary: DeckSummary, now: Long, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun DeckRow(summary: DeckSummary, now: Long, pricing: Pricing, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,7 +153,7 @@ private fun DeckRow(summary: DeckSummary, now: Long, onClick: () -> Unit, onRena
                 Text(count(summary.cards, "card"), style = MaterialTheme.typography.bodySmall)
             }
         }
-        DeckPrice(summary, now)
+        DeckPrice(summary, now, pricing)
         DeckMenuButton(onRename = onRename, onDelete = onDelete)
     }
 }
@@ -157,7 +163,7 @@ private fun DeckRow(summary: DeckSummary, now: Long, onClick: () -> Unit, onRena
  * inbox icon, and a camera button to scan into it where a deck has its menu.
  */
 @Composable
-private fun UnsortedRow(summary: DeckSummary, now: Long, onClick: () -> Unit, onScan: () -> Unit) {
+private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onClick: () -> Unit, onScan: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -175,16 +181,16 @@ private fun UnsortedRow(summary: DeckSummary, now: Long, onClick: () -> Unit, on
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (summary.cards > 0) DeckPrice(summary, now)
+        if (summary.cards > 0) DeckPrice(summary, now, pricing)
         IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into Unsorted") }
     }
 }
 
 @Composable
-private fun DeckPrice(summary: DeckSummary, now: Long) {
+private fun DeckPrice(summary: DeckSummary, now: Long, pricing: Pricing) {
     Column(horizontalAlignment = Alignment.End) {
-        Text(formatEur(summary.priceEur), style = MaterialTheme.typography.titleSmall)
-        if (summary.unpriced > 0) Text("+${summary.unpriced} without €", style = MaterialTheme.typography.labelSmall)
+        Text(pricing.format(summary.price), style = MaterialTheme.typography.titleSmall)
+        if (summary.unpriced > 0) Text("+${summary.unpriced} without a price", style = MaterialTheme.typography.labelSmall)
         summary.oldestPricesAt?.let {
             Text(formatOldestPrice(it, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

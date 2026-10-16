@@ -17,7 +17,7 @@ class DeckSortTest {
     private val cheapForest = scan("Forest", 0.1, createdAt = 4)
     private val all = listOf(forest, lotus, etched, cheapForest)
 
-    private fun sorted(key: SortKey, ascending: Boolean) = sortScans(all, DeckSort(key, ascending))
+    private fun sorted(key: SortKey, ascending: Boolean) = sortScans(all, DeckSort(key, ascending)) { it.priceEurOwned }
 
     @Test
     fun `added sorts newest first by default`() {

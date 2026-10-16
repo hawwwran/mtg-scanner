@@ -16,6 +16,7 @@ import com.hawwwran.mtgscanner.ui.decks.DecksScreen
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
+import com.hawwwran.mtgscanner.ui.settings.SettingsScreen
 import com.hawwwran.mtgscanner.ui.theme.MtgScannerTheme
 
 class MainActivity : ComponentActivity() {
@@ -45,8 +46,10 @@ private fun AppNavigation() {
                 onOpenDeck = { deckId -> nav.navigate("decks/${deckId ?: UNSORTED_ID}") },
                 onScanInto = openScanner,
                 onScan = { openScanner(decks.target.value) },
+                onSettings = { nav.navigate("settings") },
             )
         }
+        composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
         composable("scan") {
             ScanScreen(
                 onBack = { nav.popBackStack() },

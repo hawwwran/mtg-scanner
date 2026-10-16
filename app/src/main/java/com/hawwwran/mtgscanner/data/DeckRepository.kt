@@ -18,14 +18,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
- * One row of the deck list. [deck] null = Unsorted (scans in no deck). [priceEur] sums the
- * owned finishes' prices; [unpriced] cards have none in EUR (etched). [colors] is the union of
+ * One row of the deck list. [deck] null = Unsorted (scans in no deck). [price] sums the owned
+ * finishes' prices in the chosen currency; [unpriced] cards have none. [colors] is the union of
  * the cards' color identities in WUBRG order; [colorless] when every card is known colorless.
  */
 data class DeckSummary(
     val deck: DeckEntity?,
     val cards: Int,
-    val priceEur: Double,
+    val price: Double,
     val unpriced: Int,
     val colors: String,
     val colorless: Boolean,
@@ -37,17 +37,17 @@ data class DeckSummary(
  * Unsorted first, also when empty (its row opens the scanner into it), then the decks newest
  * first, empty ones included.
  */
-fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>): List<DeckSummary> {
+fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>, price: (PricedCopy) -> Double?): List<DeckSummary> {
     val byDeck = scans.groupBy { it.deckId }
-    return listOf(summary(null, byDeck[null].orEmpty())) + decks.map { summary(it, byDeck[it.id].orEmpty()) }
+    return listOf(summary(null, byDeck[null].orEmpty(), price)) + decks.map { summary(it, byDeck[it.id].orEmpty(), price) }
 }
 
-private fun summary(deck: DeckEntity?, scans: List<DeckCard>): DeckSummary {
-    val totals = PriceTotals(scans)
+private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy) -> Double?): DeckSummary {
+    val totals = PriceTotals(scans, price)
     return DeckSummary(
         deck = deck,
         cards = scans.size,
-        priceEur = totals.eur,
+        price = totals.total,
         unpriced = totals.unpriced,
         colors = wubrg(scans.flatMap { s -> s.colorIdentity.orEmpty().map { it.toString() } }),
         colorless = scans.isNotEmpty() && scans.all { it.colorIdentity == "" },
@@ -105,9 +105,13 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         if (decks.get(id) == null) clearTargetIf(id)
     }
 
-    /** Summed off the main thread: every scan change re-reads them all. */
-    fun observeSummaries(): Flow<List<DeckSummary>> =
-        combine(decks.observeAll(), scans.observeDeckCards(), ::summarize).flowOn(Dispatchers.Default)
+    /**
+     * Summed off the main thread: every scan change re-reads them all. Each list comes with the
+     * [Pricing] its sums are in, to format them with: a newer one may arrive first.
+     */
+    fun observeSummaries(pricing: Flow<Pricing>): Flow<Pair<Pricing, List<DeckSummary>>> =
+        combine(decks.observeAll(), scans.observeDeckCards(), pricing) { d, s, p -> p to summarize(d, s, p::of) }
+            .flowOn(Dispatchers.Default)
 
     fun observeAll(): Flow<List<DeckEntity>> = decks.observeAll()
 
