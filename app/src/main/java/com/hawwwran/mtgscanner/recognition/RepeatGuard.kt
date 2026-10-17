@@ -4,9 +4,12 @@ package com.hawwwran.mtgscanner.recognition
  * Last line of defence against adding one physical card twice in continuous mode. Votes for
  * the same card can win more than once while it stays in view (title-only first, then a
  * close-up of the collector line), and each resolves to a Scryfall card. Within one presence
- * epoch a result with the same card name is taken as that same card: it is skipped, or
- * replaces the earlier match when it pins the printing more precisely. Only two exact reads
- * can tell same-name printings apart, so those compare the Scryfall id instead.
+ * epoch a result with the same card name as the last add is taken as that same card: it is
+ * skipped, or replaces the earlier match when it pins the printing more precisely. Only two
+ * exact reads can tell same-name printings apart, so those compare the Scryfall id instead.
+ * One presence can hold several cards (one put over another without a text-free moment), so
+ * it is the last add that counts, not any earlier one. Synchronized: Undo restores off the main
+ * thread, while a resolution may decide outside the scanner's add lock.
  */
 class RepeatGuard {
 
@@ -16,25 +19,51 @@ class RepeatGuard {
         data class Upgrade(val scanId: Long) : Decision
     }
 
-    private var last: Entry? = null
+    /** The adds of the latest presence epoch, oldest first. */
+    private val entries = mutableListOf<Entry>()
 
-    /** [deleted]: the user deleted that scan (a false match) while the card was still in view. */
-    private data class Entry(val scanId: Long, val cardId: String, val name: String, val epoch: Int, val rank: Int, val deleted: Boolean = false)
+    /** Counts the scans recorded: a delete holds its card back until the next one. */
+    private var adds = 0
 
-    /** The scan last added in this presence epoch, and the card name it was added as. */
-    fun last(epoch: Int): Pair<Long, String>? = last?.takeIf { it.epoch == epoch }?.let { it.scanId to it.name }
+    /**
+     * [deletedAs]: the user deleted that scan (a false match) while the card was still in view,
+     * holding that card then (they may have corrected it first); null while it is kept.
+     * [deletedAtAdd]: [adds] at the delete.
+     */
+    private data class Entry(
+        val scanId: Long,
+        val cardId: String,
+        val name: String,
+        val epoch: Int,
+        val rank: Int,
+        val deletedAs: String? = null,
+        val deletedAtAdd: Int = 0,
+    ) {
+        val deleted: Boolean get() = deletedAs != null
+    }
+
+    private fun lastKept(epoch: Int): Entry? = entries.lastOrNull { it.epoch == epoch && !it.deleted }
+
+    /** The scan last added in this presence epoch and not deleted, and the card name it was added as. */
+    @Synchronized
+    fun last(epoch: Int): Pair<Long, String>? = lastKept(epoch)?.let { it.scanId to it.name }
 
     /**
      * A more direct read of the printing ([Method.printingRank]) corrects the last add. Only a
      * second set + number read of another printing means a second card: a lone number can be a
      * misread.
      */
+    @Synchronized
     fun decide(cardId: String, name: String, method: Method, epoch: Int): Decision {
-        val prev = last
-        if (prev == null || prev.epoch != epoch || prev.name != name) return Decision.Add
-        // Deleted as a false match: the same printing read again while the card stays in view
-        // isn't re-added; another printing of it (the right one, read better) is.
-        if (prev.deleted) return if (cardId == prev.cardId) Decision.Skip else Decision.Add
+        // Deleted as a false match: that card stays out, however it is read, until the next card
+        // is added or the presence ends (the user covers the camera to have it read again). The
+        // card it was a misread of is still the last add then, and its re-reads are skipped as
+        // before. Not longer: cards put one over another without a text-free moment are one
+        // presence, and a real copy of the deleted card can come later in the stack.
+        val held = entries.any { it.epoch == epoch && it.deleted && it.deletedAtAdd == adds && (it.name == name || it.deletedAs == name) }
+        if (held) return Decision.Skip
+        val prev = lastKept(epoch)
+        if (prev == null || prev.name != name) return Decision.Add
         val rank = method.printingRank
         return when {
             rank == MAX_RANK && prev.rank == MAX_RANK -> if (cardId == prev.cardId) Decision.Skip else Decision.Add
@@ -43,23 +72,31 @@ class RepeatGuard {
         }
     }
 
-    /** [cardId]: the printing the scan held when deleted (the user may have picked another by hand). */
-    fun deleted(scanId: Long, cardId: String) {
-        last = last?.takeIf { it.scanId == scanId }?.copy(cardId = cardId, deleted = true) ?: last
-    }
+    /** [name]: the card the scan held when deleted. */
+    @Synchronized
+    fun deleted(scanId: Long, name: String) = mark(scanId, deletedAs = name)
 
     /** The delete was undone: the scan counts again. */
-    fun restored(scanId: Long) {
-        last = last?.takeIf { it.scanId == scanId }?.copy(deleted = false) ?: last
+    @Synchronized
+    fun restored(scanId: Long) = mark(scanId, deletedAs = null)
+
+    private fun mark(scanId: Long, deletedAs: String?) {
+        val i = entries.indexOfFirst { it.scanId == scanId }
+        if (i >= 0) entries[i] = entries[i].copy(deletedAs = deletedAs, deletedAtAdd = adds)
     }
 
+    /** An upgrade records its scan again, with the new printing. */
+    @Synchronized
     fun recorded(scanId: Long, cardId: String, name: String, method: Method, epoch: Int) {
-        last = Entry(scanId, cardId, name, epoch, method.printingRank)
+        if (entries.none { it.scanId == scanId }) adds++
+        entries.removeAll { it.epoch != epoch || it.scanId == scanId }
+        entries += Entry(scanId, cardId, name, epoch, method.printingRank)
     }
 
     /** A scan from before this run, taken as the card in view at the start (first presence); ignored once anything was recorded. */
+    @Synchronized
     fun recordedEarlier(scanId: Long, cardId: String, name: String, method: Method) {
-        if (last == null) recorded(scanId, cardId, name, method, epoch = 0)
+        if (entries.isEmpty()) recorded(scanId, cardId, name, method, epoch = 0)
     }
 
     companion object {

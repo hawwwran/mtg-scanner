@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-16
+Last updated: 2026-10-17
 
 ## Done
 
@@ -133,6 +133,25 @@ Last updated: 2026-10-16
   converted at the ECB's rates (Frankfurter, cached in `rates.json`, refreshed after 12 h); a
   market's missing price comes from the other converted. Beep and vibration switches; image
   database and card list info. Checked on the phone (cs-CZ: CZK).
+- Settling, and deleted misreads staying out (user, 2026-10-17). The user saw two kinds of false
+  adds: a card being put down over the last one read as a third card on its way (the hand over
+  both), added next to the right one; and a card lying still misread as another for a moment,
+  added, deleted, and added again. Now, once a card was accepted in the presence, another is
+  accepted only 1.2 s after text contradicting it (another title or collector line) was last
+  read (the first card of a presence is as fast as before: the box log's 346 frames give the
+  same adds at the same times), and a card deleted from the scanner stays out, in any printing,
+  until the next card is added or the presence ends (covering the camera; the user: not for the
+  whole stack, "until next card"). The repeat guard remembers every add of the presence, so a
+  deleted misread no longer makes the right card's next read a second copy. The bin's 21 quick
+  deletes (`temp/false-adds/analyze.py` on a copy of the DB) showed the main cause was the title
+  matcher, not timing: a misread title lost to an exact name lower on the card (flavor text,
+  attribution, type line, rules word; 11 adds), a back face named like a real card (2), and a
+  misread collector line beating a clear title (5). Fixed (see CLAUDE.md); on the 809 kept scans
+  whose title agreed the matcher reads the same. Device, 2026-10-17 19:49-20:02, stacking in the
+  box: 180 adds, 2 upgrades, nothing deleted (the user's "Veverky" deck has playsets). Open: Fan
+  Bearer / Court of Grace (a number misread to another card of the title's own set while the
+  title didn't override; the resolver now logs why), and a false card that is the first of a
+  fresh presence is still added.
 - Scanner history and overlays (user, 2026-10-16): the toolbar swipes back through the target
   deck's 30 newest scans to fix one (scanning holds while an earlier one shows, "N back"), and
   returns to the newest on the next add. Big pause icon while not reading, play blink when it

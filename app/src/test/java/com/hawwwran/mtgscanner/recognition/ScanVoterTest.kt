@@ -39,13 +39,22 @@ class ScanVoterTest {
 
     @Test
     fun `title-only then bottom-only frames share nothing and vote separately`() {
-        // RepeatGuard turns the second acceptance into an upgrade of the first scan.
+        // RepeatGuard turns the second acceptance into an upgrade of the first scan. Nothing in
+        // the title read contradicts the bottom line, so it needn't wait.
         val v = ScanVoter()
         v.offer(prairieTitle, 0)
         v.offer(prairieTitle, 100)
         assertEquals(prairieTitle, v.offer(prairieTitle, 200))
         assertNull(v.offer(prairieBottom, 300))
         assertEquals(prairieBottom, v.offer(prairieBottom, 400))
+    }
+
+    @Test
+    fun `a title read before the card's bottom line doesn't hold it back`() {
+        val v = ScanVoter()
+        assertNull(v.offer(prairieTitle, 0))
+        assertNull(v.offer(prairieBottom, 100))
+        assertEquals(prairieBottom, v.offer(prairieBottom, 200))
     }
 
     @Test
@@ -67,7 +76,8 @@ class ScanVoterTest {
         v.offer(prairie, 100)
         val reprint = Observation("abc/12", "Sungrass Prairie")
         assertNull(v.offer(reprint, 200))
-        assertEquals(reprint, v.offer(reprint, 300))
+        assertNull(v.offer(reprint, 300))
+        assertEquals(reprint, v.offer(reprint, 1400))
     }
 
     @Test
@@ -160,12 +170,75 @@ class ScanVoterTest {
     }
 
     @Test
-    fun `swapping to a different card adds it without a removal gap`() {
+    fun `a card swapped in without a removal gap is added once it held`() {
         val v = ScanVoter()
         v.offer(prairie, 0)
         v.offer(prairie, 100)
         assertNull(v.offer(fortress, 200))
-        assertEquals(fortress, v.offer(fortress, 300))
+        assertNull(v.offer(fortress, 300))
+        assertNull(v.offer(fortress, 1000))
+        assertEquals(fortress, v.offer(fortress, 1400))
+    }
+
+    @Test
+    fun `a card in view misread as another for a few frames adds nothing`() {
+        // The vivo reads ~4 frames a second: three in a row is under a second.
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        assertNotNull(v.offer(prairie, 275))
+        for (t in listOf(550L, 825L, 1100L)) assertNull(v.offer(fortress, t))
+        for (t in 1375L..4000L step 275) assertNull(v.offer(prairie, t))
+        for (t in listOf(4300L, 4600L, 4900L)) assertNull(v.offer(fortress, t))
+        assertNull(v.offer(prairie, 5200))
+        assertEquals(0, v.presenceEpoch)
+    }
+
+    @Test
+    fun `a card put over another is added, not what the two read as on the way`() {
+        val urza = Observation("mh2/259", "Urza's Saga")
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        assertNotNull(v.offer(prairie, 275))
+        // The hand over both: the prairie's bottom line under the new card's title reads as a third card.
+        assertNull(v.offer(fortress, 550))
+        assertNull(v.offer(fortress, 825))
+        assertNull(v.offer(none, 1100))
+        // 1.2 s after the third card was last read.
+        for (t in 1375L..1925L step 275) assertNull(v.offer(urza, t))
+        assertEquals(urza, v.offer(urza, 2200))
+    }
+
+    @Test
+    fun `frames reading nothing don't break a card holding`() {
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        v.offer(prairie, 100)
+        assertNull(v.offer(fortress, 200))
+        assertNull(v.offer(none, 500))
+        assertNull(v.offer(fortress, 800))
+        assertNull(v.offer(none, 1100))
+        assertEquals(fortress, v.offer(fortress, 1400))
+    }
+
+    @Test
+    fun `the first card of a presence goes by its frames alone`() {
+        // Its line misread now and then must not hold it back for good.
+        val v = ScanVoter()
+        assertNull(v.offer(fortress, 0))
+        assertNull(v.offer(prairie, 275))
+        assertEquals(prairie, v.offer(prairie, 550))
+    }
+
+    @Test
+    fun `time scanning was held doesn't count as a card holding`() {
+        val v = ScanVoter()
+        v.offer(prairie, 0)
+        v.offer(prairie, 100)
+        assertNull(v.offer(fortress, 200))
+        v.resumed(5000)
+        assertNull(v.offer(fortress, 5100))
+        assertNull(v.offer(fortress, 5200))
+        assertEquals(fortress, v.offer(fortress, 6300))
     }
 
     @Test
@@ -229,6 +302,7 @@ class ScanVoterTest {
         assertNull(v.offer(fortress, 300))
         assertNull(v.offer(prairieTitle, 400))
         assertNull(v.offer(prairieTitle, 500))
-        assertEquals(prairieTitle, v.offer(prairieTitle, 600))
+        assertNull(v.offer(prairieTitle, 600))
+        assertEquals(prairieTitle, v.offer(prairieTitle, 1600))
     }
 }

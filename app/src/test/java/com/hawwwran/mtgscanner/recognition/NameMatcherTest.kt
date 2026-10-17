@@ -243,6 +243,80 @@ class NameMatcherTest {
         assertEquals("Plains", m.name)
     }
 
+    /** False adds of the user's Goblin deck (2026-10-17): the title misread, a lower line spelling a card name. */
+    private val goblins = NameMatcher(
+        listOf(
+            "Goblin Pyromancer", "Goblin Wizard", "_____ Goblin", "Skirk Drill Sergeant", "Skirk Fire Marshal",
+            "Out of the Way", "Pyrokinesis", "Jaya Ballard, Task Mage", "Goblin Sledder", "Sacrifice", "Hypnotic Specter",
+            "Emeritus of Conflict // Lightning Bolt", "Lightning Bolt",
+        ),
+    )
+
+    @Test
+    fun `a type line's subtypes are no title`() {
+        // "Creature — Goblin Wizard" read as two lines; Goblin Wizard is a card.
+        val wizard = goblins.bestMatch(
+            listOf(line("Goblin Dyromancer", 40, 40, 400, 30), line("Creature", 40, 560, 200, 30), line("Goblin Wizard", 260, 560, 470, 30)),
+        )
+        assertEquals("Goblin Pyromancer", wizard?.name)
+        val goblin = goblins.bestMatch(
+            listOf(line("9kirk Drill Sergeant", 40, 40, 450, 30), line("Creature", 40, 560, 200, 30), line("Goblin", 260, 560, 360, 30)),
+        )
+        assertEquals("Skirk Drill Sergeant", goblin?.name)
+    }
+
+    @Test
+    fun `flavor text spelling a card name is no title`() {
+        val m = goblins.bestMatch(
+            listOf(
+                line("kirk Fire Marshal", 40, 40, 420, 30),
+                line("He's boss because he's smart enough to get", 40, 800, 600, 22),
+                line("out of the way.", 40, 824, 240, 22),
+            ),
+        )
+        assertEquals("Skirk Fire Marshal", m?.name)
+    }
+
+    @Test
+    fun `a quote's speaker is no title, also without the dash`() {
+        val m = goblins.bestMatch(
+            listOf(
+                line("Dyrokinesis", 40, 40, 300, 30),
+                line("\"Anybody want some... toast?\"", 40, 800, 500, 22),
+                line("Jaya Balard, Task Mage", 60, 824, 400, 22),
+            ),
+        )
+        assertEquals("Pyrokinesis", m?.name)
+    }
+
+    @Test
+    fun `a word starting a rules paragraph is no title`() {
+        // "Sacrifice a Goblin: Target creature / gets +1/+1 until end of turn." split up.
+        val m = goblins.bestMatch(
+            listOf(
+                line("Goblin ledder", 40, 40, 350, 30),
+                line("Sacrifice", 40, 620, 160, 22),
+                line("a", 170, 620, 185, 22),
+                line("gets +1/+1 until end of", 40, 644, 400, 22),
+            ),
+        )
+        assertEquals("Goblin Sledder", m?.name)
+    }
+
+    @Test
+    fun `a title with one capital read in lowercase is still a title`() {
+        // 12 of 788 title lines in the user's scans, never two capitals.
+        assertEquals("Hypnotic Specter", goblins.bestMatch(listOf(line("hypnotic Specter")))?.name)
+        assertNull(goblins.bestMatch(listOf(line("jaya Ballard, task mage"))))
+    }
+
+    @Test
+    fun `a card's own name wins over another card's face`() {
+        assertEquals("Lightning Bolt", goblins.bestMatch(listOf(line("Lightning Bolt")))?.name)
+        assertEquals("Lightning Bolt", goblins.bestMatch(listOf(line("Lighoning Bolr")))?.name)
+        assertEquals("Emeritus of Conflict // Lightning Bolt", goblins.bestMatch(listOf(line("Emeritus of Conflict")))?.name)
+    }
+
     @Test
     fun `bounded levenshtein stops early`() {
         assertEquals(1, NameMatcher.boundedLevenshtein("kitten", "sitten", 3))

@@ -17,8 +17,11 @@ data class NameMatch(val name: String, val score: Double, val line: OcrLine) {
  */
 class NameMatcher(names: Collection<String>) {
 
-    private val exact = HashMap<String, String>(names.size * 2)
-    private val byLength = HashMap<Int, MutableList<Pair<String, String>>>()
+    /** A card [name] and the [face] of it a title prints (the name itself, or one half of "A // B"). */
+    private class Title(val name: String, val face: String)
+
+    private val exact = HashMap<String, Title>(names.size * 2)
+    private val byLength = HashMap<Int, MutableList<Pair<String, Title>>>()
 
     init {
         for (name in names) {
@@ -28,10 +31,12 @@ class NameMatcher(names: Collection<String>) {
             for (face in faces) {
                 val key = normalise(face)
                 if (key.length < MIN_LENGTH) continue
-                exact.putIfAbsent(key, name)
-                byLength.getOrPut(key.length) { mutableListOf() } += key to name
+                // A card's own name wins over a face of another card: "Lightning Bolt" is also the
+                // back of "Emeritus of Conflict // Lightning Bolt", which sorts first.
+                if (face == name) exact[key] = Title(name, face) else exact.putIfAbsent(key, Title(name, face))
             }
         }
+        for ((key, title) in exact) byLength.getOrPut(key.length) { mutableListOf() } += key to title
     }
 
     val size: Int get() = exact.size
@@ -44,7 +49,7 @@ class NameMatcher(names: Collection<String>) {
      */
     fun bestMatch(lines: List<OcrLine>): NameMatch? {
         val candidates = candidates(lines)
-        val exactHits = candidates.mapNotNull { (line, keys) -> keys.firstNotNullOfOrNull { exact[it] }?.let { NameMatch(it, 1.0, line) } }
+        val exactHits = candidates.mapNotNull { (line, keys) -> exactMatch(line, keys) }
         if (exactHits.isNotEmpty()) return exactHits.reduce { a, b -> if (better(b, a)) b else a }
         return candidates.mapNotNull { (line, keys) -> bestFuzzy(line, keys) }.reduceOrNull { a, b -> if (better(b, a)) b else a }
     }
@@ -58,11 +63,27 @@ class NameMatcher(names: Collection<String>) {
 
     /** Each line's card name, exact or else the best fuzzy one, with its score; like [names], for resolving, not per frame. */
     fun matches(lines: List<OcrLine>): List<NameMatch> =
-        candidates(lines).mapNotNull { (line, keys) ->
-            keys.firstNotNullOfOrNull { exact[it] }?.let { NameMatch(it, 1.0, line) } ?: bestFuzzy(line, keys)
-        }
+        candidates(lines).mapNotNull { (line, keys) -> exactMatch(line, keys) ?: bestFuzzy(line, keys) }
+
+    private fun exactMatch(line: OcrLine, keys: List<String>): NameMatch? =
+        keys.firstNotNullOfOrNull { key -> exact[key]?.takeIf { printedAs(line.text, it.face) } }?.let { NameMatch(it.name, 1.0, line) }
 
     private fun bestFuzzy(line: OcrLine, keys: List<String>): NameMatch? = keys.mapNotNull { fuzzyMatch(line, it) }.maxByOrNull { it.score }
+
+    /**
+     * Whether [text] is cased as a title printing [face]: fewer than two words the name
+     * capitalises are read with that letter in lowercase. Flavor text and attributions that
+     * spell a card name are running text ("out of the way." under Skirk Fire Marshal, "jaya
+     * Ballard, task mage"). OCR drops a title's capital now and then ("hypnotic Specter",
+     * "Diabolic edict": 12 of 788 title lines in the user's scans), never two. Words are compared
+     * only when the counts match (fuzzy reads can split or join words).
+     */
+    private fun printedAs(text: String, face: String): Boolean {
+        val read = WORD.findAll(text).map { it.value }.toList()
+        val printed = WORD.findAll(face).map { it.value }.toList()
+        if (read.size != printed.size) return true
+        return read.zip(printed).count { (r, p) -> p[0].isUpperCase() && r[0].isLowerCase() && r[0] == p[0].lowercaseChar() } < 2
+    }
 
     /** Lines that could be a title, each with its normalised texts in the order to try them; one name per line. */
     private fun candidates(lines: List<OcrLine>): List<Pair<OcrLine, List<String>>> {
@@ -70,6 +91,7 @@ class NameMatcher(names: Collection<String>) {
         // icons read as a glyph ("O") and the all-caps collector line don't.
         val wordy = lines.filter { line -> line.box != null && line.text.any { it.isLowerCase() } }
         return lines.mapNotNull { line ->
+            if (isSubtypes(line, lines) || isAttribution(line, lines)) return@mapNotNull null
             val keys = titleKeys(line, lines)
             val kept = if (keys.any { ' ' !in it } && isSplitOffWord(line, wordy)) keys.filter { ' ' in it } else keys
             kept.takeIf { it.isNotEmpty() }?.let { line to it }
@@ -77,8 +99,38 @@ class NameMatcher(names: Collection<String>) {
     }
 
     /**
-     * Whether a single-word [line] has running text right above it (same type size, less than a
-     * line height up, overlapping sideways: a paragraph) or right before or after it on the same
+     * Whether [line] is the subtypes half of a type line: a card type ends the text before it on
+     * the same row, across the dash ("Creature — Goblin Wizard" read as two lines; Goblin
+     * Wizard and "_____ Goblin" are cards too). The gap allows for the dash.
+     */
+    private fun isSubtypes(line: OcrLine, lines: List<OcrLine>): Boolean {
+        val b = line.box ?: return false
+        return lines.any { other ->
+            val o = other.box ?: return@any false
+            other !== line && minOf(o.bottom, b.bottom) - maxOf(o.top, b.top) >= b.height / 2 &&
+                o.right <= b.left + b.height / 2 && b.left - o.right < SUBTYPE_GAP_IN_LINES * b.height &&
+                normalise(other.text).substringAfterLast(' ') in CARD_TYPES
+        }
+    }
+
+    /**
+     * Whether [line] sits right under a line ending in a closing quote: a flavor quote's speaker,
+     * the dash OCR dropped ("Anybody want some... toast?"" over "Jaya Balard, Task Mage" on
+     * Pyrokinesis). A title has the art or nothing under it, and no quote above.
+     */
+    private fun isAttribution(line: OcrLine, lines: List<OcrLine>): Boolean {
+        val b = line.box ?: return false
+        return lines.any { other ->
+            val o = other.box ?: return@any false
+            other !== line && o.bottom <= b.top + b.height / 2 && b.top - o.bottom < b.height && o.overlapsSideways(b) &&
+                other.text.trimEnd().lastOrNull() in CLOSING_QUOTES
+        }
+    }
+
+    /**
+     * Whether a single-word [line] has running text right above or below it (same type size, less
+     * than a line height away, overlapping sideways: a paragraph; "Sacrifice" starting "Sacrifice
+     * a Goblin: ..." over "gets +1/+1") or right before or after it on the same
      * row, less than a line height away (a line OCR split in two, "When" | "Glamorous Outlaw
      * enters the"; a neighbouring card in a binder is further, and what follows a title is its
      * mana cost, never a lowercase word). A flavor-named card's real name, printed small under the big in-universe title,
@@ -93,12 +145,14 @@ class NameMatcher(names: Collection<String>) {
         return wordy.any { other ->
             val o = other.box!!
             if (other === line) return@any false
+            val sameSize = o.height * 2 <= height * 3 && height * 2 <= o.height * 3
             val above = o.bottom <= b.top + height / 2 && b.top - o.bottom < height && o.overlapsSideways(b) &&
                 o.height * 2 <= height * 3
+            val below = o.top >= b.bottom - height / 2 && o.top - b.bottom < height && o.overlapsSideways(b) && sameSize
             val sameRow = minOf(o.bottom, b.bottom) - maxOf(o.top, b.top) >= height / 2
             val before = sameRow && o.right <= b.left + height / 2 && b.left - o.right < height
             val after = sameRow && o.left >= b.right - height / 2 && o.left - b.right < height && LOWERCASE_WORD.containsMatchIn(other.text)
-            above || before || after
+            above || below || before || after
         }
     }
 
@@ -158,7 +212,7 @@ class NameMatcher(names: Collection<String>) {
         if (key.length < MIN_FUZZY_LENGTH) return null
 
         val maxDistance = (key.length * 0.15).toInt().coerceIn(1, 3)
-        var best: Pair<String, String>? = null
+        var best: Pair<String, Title>? = null
         var bestDistance = maxDistance + 1
         for (len in key.length - maxDistance..key.length + maxDistance) {
             for (entry in byLength[len] ?: continue) {
@@ -169,11 +223,11 @@ class NameMatcher(names: Collection<String>) {
                 }
             }
         }
-        val (faceKey, name) = best ?: return null
+        val (faceKey, title) = best ?: return null
         // Score against the matched face, not the full "A // B" name, or a face of a long
         // split-card name would pass with a high error rate.
         val score = 1.0 - bestDistance.toDouble() / maxOf(key.length, faceKey.length)
-        return if (score >= MIN_FUZZY_SCORE) NameMatch(name, score, line) else null
+        return if (score >= MIN_FUZZY_SCORE && printedAs(line.text, title.face)) NameMatch(title.name, score, line) else null
     }
 
     companion object {
@@ -188,6 +242,13 @@ class NameMatcher(names: Collection<String>) {
         private val COST_SYMBOLS = setOf('/', '(', ')', '{', '}', '[', ']', '@', '©', '®', '*', '-')
         private const val MAX_COST_CHARS = 10
         private val LOWERCASE_WORD = Regex("\\p{Ll}{3}")
+        private val WORD = Regex("[\\p{L}\\p{N}]+")
+        private val CLOSING_QUOTES = setOf('"', '”', '»')
+        private val CARD_TYPES = setOf(
+            "artifact", "battle", "conspiracy", "creature", "dungeon", "enchantment", "instant", "kindred", "land",
+            "phenomenon", "plane", "planeswalker", "scheme", "sorcery", "tribal", "vanguard",
+        )
+        private const val SUBTYPE_GAP_IN_LINES = 4
 
         private val DIACRITICS = Regex("\\p{M}+")
         private val NON_ALNUM = Regex("[^a-z0-9]+")

@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.hypot
+import java.io.IOException
 
 /** Everything recognition got out of one image, before any network lookup. */
 data class FrameReading(
@@ -406,6 +407,11 @@ class CardRecognizer(
                 // other card names too.
                 if (agrees == false && ocrName.exact && isTitlePosition(ocrName.line, collector)) {
                     titleInSet(ocrName.name, collector.setCode, Method.TITLE_OVER_NUMBER, details, pictures)?.let { return it }
+                    titleNearLine(ocrName.name, collector, number)?.let { return it }
+                }
+                if (agrees == false) {
+                    Log.d(TAG, "${collector.key} is ${card.name}, the title reads ${ocrName.name} (exact ${ocrName.exact}, " +
+                        "title position ${isTitlePosition(ocrName.line, collector)})")
                 }
                 return Resolution.Found(card, Method.COLLECTOR_LINE, agrees)
             }
@@ -434,6 +440,32 @@ class CardRecognizer(
                 else -> "No card text recognised"
             },
         )
+    }
+
+    /**
+     * The title's printing a collector line naming another card was read off, when the title
+     * isn't in the set read: the set misread by a letter (Gut Shot's MM2 117 read as MH2 187,
+     * Breathless Knight), or the number printed under a set Scryfall files apart (an FNM promo
+     * prints "FNM", Scryfall has Hordeling Outburst's under F15; FNM 3 is Longbow Archer).
+     * Only one printing so close: anything vaguer leaves the line as read, and so does a failed
+     * lookup (the line's card is an answer already).
+     */
+    private suspend fun titleNearLine(title: String, collector: CollectorInfo, number: String): Resolution.Found? {
+        val default = try {
+            scryfall.cardByName(title, null)
+        } catch (e: IOException) {
+            Log.w(TAG, "$title unavailable", e)
+            null
+        } ?: return null
+        val printings = fetchPrintings(default)?.cards ?: return null
+        val sameNumber = { p: ScryfallCard -> p.collectorNumber.trimStart('0') == number.trimStart('0') }
+        val nearSet = { p: ScryfallCard -> NameMatcher.boundedLevenshtein(p.set, collector.scryfallSet, 1) <= 1 }
+        val card = printings.singleOrNull { sameNumber(it) && nearSet(it) }
+            ?: printings.singleOrNull { sameNumber(it) && it.promo }
+            ?: printings.singleOrNull(nearSet)
+            ?: return null
+        Log.d(TAG, "${collector.key} read as ${card.set}/${card.collectorNumber}, the title's printing nearest to it")
+        return Resolution.Found(card, Method.TITLE_OVER_NUMBER, nameAgrees = true)
     }
 
     /**

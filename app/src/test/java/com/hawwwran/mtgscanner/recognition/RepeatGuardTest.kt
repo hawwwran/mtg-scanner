@@ -22,14 +22,66 @@ class RepeatGuardTest {
     }
 
     @Test
-    fun `a deleted false match isn't re-added while in view, another printing of it is`() {
+    fun `a deleted false match stays out while in view, in any printing`() {
         guard.recorded(7, "ltr-307", "Elrond, Lord of Rivendell", Method.TITLE_AND_IMAGE, 0)
-        guard.deleted(7, "ltr-307")
+        guard.deleted(7, "Elrond, Lord of Rivendell")
         assertEquals(RepeatGuard.Decision.Skip, guard.decide("ltr-307", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
-        assertEquals(RepeatGuard.Decision.Add, guard.decide("ltr-799", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("ltr-799", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+        // The camera covered: a new presence reads it afresh.
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("ltr-307", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 1))
         // Undone: the scan counts again, and a better read upgrades it.
         guard.restored(7)
         assertEquals(RepeatGuard.Decision.Upgrade(7), guard.decide("ltr-307", "Elrond, Lord of Rivendell", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `a misread deleted, the card it misread is the card in view again`() {
+        // The user's sequence: the right card, a misread of it, the misread deleted. Before,
+        // the right card's next read was added a second time, and the misread after it again.
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        guard.recorded(2, "mom-12", "Glacial Fortress", Method.NAME_ONLY, 0)
+        guard.deleted(2, "Glacial Fortress")
+        assertEquals(1L to "Sungrass Prairie", guard.last(0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mom-12", "Glacial Fortress", Method.NAME_ONLY, 0))
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("mh2-259", "Urza's Saga", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `a deleted card is let back once the next card is added`() {
+        // Cards put one over another without a text-free moment: a real copy can come later.
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        guard.recorded(2, "mom-12", "Glacial Fortress", Method.NAME_ONLY, 0)
+        guard.deleted(2, "Glacial Fortress")
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mom-12", "Glacial Fortress", Method.NAME_ONLY, 0))
+        guard.recorded(3, "mh2-259", "Urza's Saga", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("mom-12", "Glacial Fortress", Method.NAME_ONLY, 0))
+    }
+
+    @Test
+    fun `an upgrade is no next card`() {
+        guard.recorded(1, "mh2-default", "Sungrass Prairie", Method.NAME_ONLY, 0)
+        guard.recorded(2, "mom-12", "Glacial Fortress", Method.NAME_ONLY, 0)
+        guard.deleted(2, "Glacial Fortress")
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mom-12", "Glacial Fortress", Method.NAME_ONLY, 0))
+    }
+
+    @Test
+    fun `a scan corrected by hand and then deleted keeps both cards out`() {
+        // Re-reads still name the misread; the card it was corrected to was deleted too.
+        guard.recorded(2, "mom-12", "Glacial Fortress", Method.NAME_ONLY, 0)
+        guard.deleted(2, "Sungrass Prairie")
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("mom-12", "Glacial Fortress", Method.NAME_ONLY, 0))
+        assertEquals(RepeatGuard.Decision.Skip, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
+    }
+
+    @Test
+    fun `a card put over another and then the first again are three cards`() {
+        // One presence: no text-free moment between them. Only the last add is the card in view.
+        guard.recorded(1, "who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0)
+        guard.recorded(2, "mh2-259", "Urza's Saga", Method.COLLECTOR_LINE, 0)
+        assertEquals(RepeatGuard.Decision.Add, guard.decide("who-311", "Sungrass Prairie", Method.COLLECTOR_LINE, 0))
     }
 
     @Test

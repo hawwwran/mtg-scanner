@@ -160,10 +160,30 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   ("Glamorous OutlawA0G0)", "Glamorous Outlaw 309"): the top line of the text is also tried
   without a tail of capitals, digits and brackets after its last lowercase letter, if what's
   left has several words (keyword lines like "Dredge 3" stay unmatched).
+- An exact title anywhere beats a fuzzy one, so lines lower on the card that spell a card name
+  are dismissed rather than outranked (the user's Goblin deck, 2026-10-17: a misread title lost
+  to flavor text, an attribution, a type line, a rules word): a line with two words the name
+  capitalises read in lowercase ("out of the way."; OCR drops one title capital in 1.5 % of
+  reads, never two), the subtypes after a card type on the same row ("Creature" | "Goblin
+  Wizard"), a line right under one ending in a closing quote (an attribution without its dash),
+  and a single word with a paragraph right under it ("Sacrifice" a Goblin). A card's own name
+  wins over another card's face ("Lightning Bolt" is also the back of "Emeritus of Conflict //
+  Lightning Bolt"). When an exact title in title-bar position isn't in the set the collector
+  line names, the title's printing nearest the line wins (`titleNearLine`: a set one letter off,
+  MM2 read as MH2; a promo with that number, FNM 3 filed by Scryfall under F15).
 - The accepted card's set line read without its number keeps the card in view (`ScanVoter`'s
   `setCode`; the set comes from the collector key or the resolved card): from a scanning box,
   OCR missed a showcase title for over a second at a time and the card was re-added as a
   second copy every few seconds.
+- Once a card was accepted in the presence, another is accepted only 1.2 s after text
+  contradicting it (another collector line or title, `Observation.conflictsWith`) was last read
+  (`ScanVoter.settleMs`): the card before it, a misread of the card in view, two cards read as
+  one while one is put over the other. The first card of a presence goes by its 2-3 frames as
+  before (a line misread now and then would hold it back for good). Misreads of
+  a card lying still won 2-3 frames in a row, and a card being put down over another read as a
+  third card on the way. A card deleted from the scanner stays out, in any printing, until the
+  next card is added or the presence ends (`RepeatGuard`; the user: "until next card"): covering
+  the camera reads it afresh, and a stack is one presence that can hold a real copy later.
 - Online-only (MTGO/Arena) cards and printings are never an answer: the catalog drops their
   names and set codes, and `ScryfallClient` never returns a digital printing (set/number and id
   lookups treat one as not found; a title whose default is digital gets a paper printing, e.g.

@@ -195,14 +195,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val method = Method.entries.firstOrNull { it.name == scan.method } ?: return
         if (voter.presenceEpoch != 0) return
         repeatGuard.recordedEarlier(scan.id, scan.cardId, scan.name, method)
-        if (scan.deleted) repeatGuard.deleted(scan.id, scan.cardId)
+        if (scan.deleted) repeatGuard.deleted(scan.id, scan.name)
         cardInView.added(scan, epoch = 0)
         // Deleted elsewhere since (the deck screen, its deck, an import replacing everything): as
-        // deleted here, its printing stays out and another one is a new card.
+        // deleted here, its card stays out until it leaves.
         if (!scan.deleted) {
             viewModelScope.launch {
                 if (scans.get(scan.id) == null) {
-                    addLock.withLock { repeatGuard.deleted(scan.id, scan.cardId) }
+                    addLock.withLock { repeatGuard.deleted(scan.id, scan.name) }
                     cardInView.deleted(scan.id, scan.cardId, scan.name)
                 }
             }
@@ -322,6 +322,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         val (id, upgraded, missedStars) = addLock.withLock {
                             val decided = repeatGuard.decide(card.id, card.name, result.method, epoch)
                             val decision = if (copyOf != null && decided == RepeatGuard.Decision.Upgrade(copyOf)) RepeatGuard.Decision.Add else decided
+                            Log.d(TAG, "$obs is ${card.set}/${card.collectorNumber} ${card.name} via ${result.method} (epoch $epoch): $decision")
                             if (decision == RepeatGuard.Decision.Skip) return@launch
                             if (decision == RepeatGuard.Decision.Add && correctedTo(card, epoch)) return@launch
                             val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
@@ -553,7 +554,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 // of the delete before the next one decides (a card still in view stays deleted).
                 addLock.withLock {
                     scans.remove(id)?.also {
-                        repeatGuard.deleted(id, it.scryfallId)
+                        repeatGuard.deleted(id, it.name)
                         cardInView.deleted(id, it.scryfallId, it.name)
                     }
                 }

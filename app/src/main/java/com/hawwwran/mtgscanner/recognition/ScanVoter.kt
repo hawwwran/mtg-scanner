@@ -13,6 +13,12 @@ data class Observation(val collectorKey: String?, val name: String?) {
         if (collectorKey != null && other.collectorKey != null) return collectorKey == other.collectorKey
         return name != null && name == other.name
     }
+
+    /** Can't be one card, by the same rule; a title-only and a bottom-only read just share nothing. */
+    fun conflictsWith(other: Observation): Boolean {
+        if (collectorKey != null && other.collectorKey != null) return collectorKey != other.collectorKey
+        return name != null && other.name != null && name != other.name
+    }
 }
 
 /**
@@ -22,6 +28,13 @@ data class Observation(val collectorKey: String?, val name: String?) {
  * - A card is accepted after [required] agreeing frames ([requiredNameOnly] when no
  *   collector line was read, since a name alone is the weaker signal). One stray frame
  *   resets the count, so a single misread never adds a card.
+ * - Once a card was accepted in the presence, another is accepted only when [settleMs] have
+ *   passed since text contradicting it was last read (the accepted card, a misread, two cards
+ *   read as one while one is put over the other). A card that stayed in view was misread as
+ *   another for a few frames in a row, and a card being put down was read as a third card on
+ *   its way; both were added next to the right one. Nobody swaps cards that fast on purpose.
+ *   The first card of a presence goes by its frames alone, as before: a line misread now and
+ *   then would otherwise hold it back for good.
  * - The accepted card is not added again while it stays in view. Once no card text has
  *   been seen for [goneAfterMs], the card counts as removed and [presenceEpoch] advances,
  *   so the same card shown again (a second copy) is added again. The accepted card's set
@@ -39,9 +52,14 @@ class ScanVoter(
     private val required: Int = 2,
     private val requiredNameOnly: Int = 3,
     private val goneAfterMs: Long = 1200,
+    private val settleMs: Long = 1200,
 ) {
     private var candidate: Observation? = null
     private var count = 0
+
+    /** This presence's card text of the last [settleMs], oldest first: what a new card has to outlast. */
+    private val recentText = ArrayDeque<Pair<Long, Observation>>()
+
     private var accepted: Observation? = null
     /** The accepted card's set, once known (its collector line, or the resolved card). */
     private var acceptedSet: String? = null
@@ -87,11 +105,14 @@ class ScanVoter(
                 adopted = false
                 candidate = null
                 count = 0
+                recentText.clear()
                 lastSeenAt = Long.MIN_VALUE
             }
             return null
         }
         lastSeenAt = nowMs
+        recentText.addLast(nowMs to obs)
+        while (recentText.isNotEmpty() && nowMs - recentText.first().first >= settleMs) recentText.removeFirst()
 
         accepted?.let {
             if (obs.agreesWith(it)) {
@@ -119,6 +140,8 @@ class ScanVoter(
         val winner = candidate!!
         val needed = if (winner.collectorKey != null) required else requiredNameOnly
         if (count < needed) return null
+        // The card as voted, title and collector line together (maybe read in different frames).
+        if (accepted != null && recentText.any { (_, seen) -> seen.conflictsWith(winner) }) return null
         accepted = winner
         acceptedSet = winner.collectorKey?.substringBefore('/')
         acceptedSeenAt = nowMs
@@ -137,14 +160,24 @@ class ScanVoter(
         adopted = false
         candidate = null
         count = 0
+        recentText.clear()
         lastSeenAt = Long.MIN_VALUE
     }
 
-    /** Frames come again after scanning was held (a picker open over the card): the time without frames isn't the card gone. */
+    /**
+     * Frames come again after scanning was held (a picker open over the card): the time without
+     * frames isn't the card gone, nor a card outlasting the text read before it, so a vote under
+     * way starts over and that text counts as just read.
+     */
     @Synchronized
     fun resumed(nowMs: Long) {
         if (lastSeenAt != Long.MIN_VALUE) lastSeenAt = nowMs
         if (accepted != null) acceptedSeenAt = nowMs
+        candidate = null
+        count = 0
+        val texts = recentText.map { it.second }
+        recentText.clear()
+        texts.forEach { recentText.addLast(nowMs to it) }
     }
 
     /**
