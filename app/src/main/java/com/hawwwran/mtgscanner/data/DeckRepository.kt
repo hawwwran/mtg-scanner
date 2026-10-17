@@ -63,7 +63,7 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
 /** Color letters in the usual WUBRG order, each once; anything else dropped. */
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
-/** [prefs] keeps the scanner's target deck and the cards' sort order across restarts. */
+/** [prefs] keeps the scanner's target deck, the cards' sort order and the decks list's across restarts. */
 class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences) {
     private val decks = db.decks()
     private val scans = db.scans()
@@ -73,22 +73,32 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
     /** The deck the scanner adds to; null = Unsorted. */
     val target: StateFlow<Long?> = _target
 
-    private val _sort = MutableStateFlow(
-        DeckSort(
-            SortKey.entries.firstOrNull { it.name == prefs.getString(SORT_KEY, null) } ?: SortKey.ADDED,
-            prefs.getBoolean(SORT_ASCENDING, false),
-        ),
-    )
+    private val _sort = MutableStateFlow(loadSort(SORT_KEY, SORT_ASCENDING))
 
     /** How every deck's cards are listed. */
     val sort: StateFlow<DeckSort> = _sort
 
     fun setSort(sort: DeckSort) {
         _sort.value = sort
-        prefs.edit {
-            putString(SORT_KEY, sort.key.name)
-            putBoolean(SORT_ASCENDING, sort.ascending)
-        }
+        saveSort(sort, SORT_KEY, SORT_ASCENDING)
+    }
+
+    private val _listSort = MutableStateFlow(loadSort(LIST_SORT_KEY, LIST_SORT_ASCENDING))
+
+    /** How the decks list orders the decks. */
+    val listSort: StateFlow<DeckSort> = _listSort
+
+    fun setListSort(sort: DeckSort) {
+        _listSort.value = sort
+        saveSort(sort, LIST_SORT_KEY, LIST_SORT_ASCENDING)
+    }
+
+    private fun loadSort(key: String, ascending: String) =
+        DeckSort(SortKey.entries.firstOrNull { it.name == prefs.getString(key, null) } ?: SortKey.ADDED, prefs.getBoolean(ascending, false))
+
+    private fun saveSort(sort: DeckSort, key: String, ascending: String) = prefs.edit {
+        putString(key, sort.key.name)
+        putBoolean(ascending, sort.ascending)
     }
 
     private val _targetBoard = MutableStateFlow(Board.of(prefs.getString(BOARD_KEY, null)))
@@ -172,6 +182,8 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         const val TARGET_KEY = "target_deck"
         const val SORT_KEY = "sort_key"
         const val SORT_ASCENDING = "sort_ascending"
+        const val LIST_SORT_KEY = "list_sort_key"
+        const val LIST_SORT_ASCENDING = "list_sort_ascending"
         const val BOARD_KEY = "target_board"
     }
 }

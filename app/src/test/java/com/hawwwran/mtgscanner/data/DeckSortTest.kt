@@ -1,5 +1,6 @@
 package com.hawwwran.mtgscanner.data
 
+import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -43,5 +44,29 @@ class DeckSortTest {
         assertEquals(DeckSort(SortKey.ADDED, ascending = true), byAdded.tapped(SortKey.ADDED))
         assertEquals(DeckSort(SortKey.NAME, ascending = true), byAdded.tapped(SortKey.NAME))
         assertEquals(DeckSort(SortKey.PRICE, ascending = false), byAdded.tapped(SortKey.NAME).tapped(SortKey.PRICE))
+    }
+
+    private fun deck(id: Long, name: String, createdAt: Long, price: Double) = DeckSummary(
+        deck = DeckEntity(id = id, name = name, createdAt = createdAt), cards = 1, price = price, unpriced = 0,
+        colors = "", colorless = false, side = 0, maybe = 0, oldestPricesAt = null,
+    )
+
+    private val unsorted = DeckSummary(null, 3, 1.0, 0, "", false, 0, 0, null)
+    private val goblins = deck(1, "Goblin commander", createdAt = 1, price = 50.0)
+    private val squirrels = deck(2, "veverky", createdAt = 2, price = 200.0)
+    private val dragons = deck(3, "Draci (printed)", createdAt = 3, price = 50.0)
+    private val decks = listOf(unsorted, goblins, squirrels, dragons)
+
+    @Test
+    fun `unsorted stays first, the decks newest first by default`() {
+        assertEquals(listOf(unsorted, dragons, squirrels, goblins), sortDecks(decks, DeckSort()))
+        assertEquals(listOf(unsorted, goblins, squirrels, dragons), sortDecks(decks, DeckSort(SortKey.ADDED, ascending = true)))
+    }
+
+    @Test
+    fun `decks sort by name ignoring case, by price with ties newest first`() {
+        assertEquals(listOf(unsorted, dragons, goblins, squirrels), sortDecks(decks, DeckSort(SortKey.NAME, ascending = true)))
+        assertEquals(listOf(unsorted, squirrels, dragons, goblins), sortDecks(decks, DeckSort(SortKey.PRICE, ascending = false)))
+        assertEquals(listOf(unsorted, dragons, goblins, squirrels), sortDecks(decks, DeckSort(SortKey.PRICE, ascending = true)))
     }
 }

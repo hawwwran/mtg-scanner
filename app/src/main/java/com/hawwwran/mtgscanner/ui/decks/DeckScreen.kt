@@ -15,19 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,10 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
-import com.hawwwran.mtgscanner.data.DeckSort
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.PriceTotals
-import com.hawwwran.mtgscanner.data.SortKey
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
@@ -201,16 +194,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                 Text("No cards here yet")
             }
         } else {
-            // A new order starts at its top; the list would otherwise stay on the card it showed.
-            // Only a new one: coming back from a card keeps the place in the list.
-            val listState = rememberLazyListState()
-            var orderShown by rememberSaveable { mutableStateOf(sort.toString()) }
-            LaunchedEffect(sort) {
-                if (sort.toString() != orderShown) {
-                    orderShown = sort.toString()
-                    listState.scrollToItem(0)
-                }
-            }
+            val listState = rememberOrderListState(sort)
             // A deck lists its parts apart, each in the chosen order; Unsorted has none.
             val parts = remember(scans) { scans.indices.groupBy { Board.of(scans[it].board) } }
             LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
@@ -313,32 +297,6 @@ private fun PartHeader(board: Board, cards: Int, total: String) {
     }
 }
 
-
-/** Added / Name / Price; the current one shows its direction, and tapping it again flips that. */
-@Composable
-private fun SortBar(sort: DeckSort, onTap: (SortKey) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(SortKey.ADDED to "Added", SortKey.NAME to "Name", SortKey.PRICE to "Price").forEach { (key, label) ->
-            val current = key == sort.key
-            FilterChip(
-                selected = current,
-                onClick = { onTap(key) },
-                label = { Text(label) },
-                trailingIcon = if (current) {
-                    {
-                        Icon(
-                            if (sort.ascending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                            contentDescription = if (sort.ascending) "ascending" else "descending",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-    }
-}
 
 /**
  * Swiped from right to left past [SWIPE_TO_DELETE] of its width, [content] uncovers red with a

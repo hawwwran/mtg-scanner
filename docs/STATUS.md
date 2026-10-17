@@ -152,6 +152,11 @@ Last updated: 2026-10-17
   Bearer / Court of Grace (a number misread to another card of the title's own set while the
   title didn't override; the resolver now logs why), and a false card that is the first of a
   fresh presence is still added.
+- Decks list sorting (user, 2026-10-17): the Added / Name / Price bar of a deck's cards above the
+  decks list too (tap again flips the direction), remembered apart from the cards' order;
+  Unsorted stays first, ties go newest first. One comparator serves cards and decks, and a new
+  order starts at the list's top without the one-frame jump. Checked on the phone (price, name
+  and added orders).
 - Card language (user, 2026-10-17). The detail screen's "Language: XX" and a chip in the scanner's
   toolbar set the physical card's language. Scryfall prices only English printings (a German or
   Japanese printing has every price null), so the user asked for English prices with a mark: a

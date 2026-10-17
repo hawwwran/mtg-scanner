@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
+import com.hawwwran.mtgscanner.data.sortDecks
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
 import com.hawwwran.mtgscanner.ui.inBackground
@@ -63,7 +64,8 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
     val summariesFlow = remember { container.decks.observeSummaries(container.pricing) }
     // Null until the first read, so an empty state doesn't flash.
     val priced by summariesFlow.collectAsStateWithLifecycle(initialValue = null)
-    val summaries = priced?.second
+    val listSort by container.decks.listSort.collectAsStateWithLifecycle()
+    val summaries = remember(priced, listSort) { priced?.second?.let { sortDecks(it, listSort) } }
     // The sums' own: the chosen currency can be newer than the sums still being worked out.
     val pricing = priced?.first ?: container.pricing.value
     val now by rememberNow()
@@ -76,29 +78,33 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Decks")
-                        summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
-                            // Decks of proxies are left out of the price (the user's pick), not the count.
-                            val priced = rows.filter { it.deck?.inTotal != false }
-                            val unpriced = priced.sumOf { it.unpriced }
-                            Text(
-                                "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(priced.sumOf { it.price })}" +
-                                    if (unpriced > 0) " (+$unpriced without a price)" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Decks")
+                            summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
+                                // Decks of proxies are left out of the price (the user's pick), not the count.
+                                val counted = rows.filter { it.deck?.inTotal != false }
+                                val unpriced = counted.sumOf { it.unpriced }
+                                Text(
+                                    "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(counted.sumOf { it.price })}" +
+                                        if (unpriced > 0) " (+$unpriced without a price)" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
-                },
-            )
+                    },
+                    actions = {
+                        IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan") }
+                        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+                    },
+                )
+                // Unsorted and at least two decks: something to order.
+                if ((summaries?.size ?: 0) > 2) SortBar(listSort, onTap = { container.decks.setListSort(listSort.tapped(it)) })
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -109,8 +115,9 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
         },
     ) { padding ->
         val rows = summaries ?: return@Scaffold
+        val listState = rememberOrderListState(listSort)
         // Room under the last row for the New deck button.
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
             items(rows, key = { it.deck?.id ?: UNSORTED_ID }) { summary ->
                 if (summary.deck == null) {
                     UnsortedRow(summary, now, pricing, onClick = { onOpenDeck(null) }, onScan = { onScanInto(null) })
