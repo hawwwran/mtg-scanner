@@ -152,6 +152,17 @@ Last updated: 2026-10-17
   Bearer / Court of Grace (a number misread to another card of the title's own set while the
   title didn't override; the resolver now logs why), and a false card that is the first of a
   fresh presence is still added.
+- Card language (user, 2026-10-17). The detail screen's "Language: XX" and a chip in the scanner's
+  toolbar set the physical card's language. Scryfall prices only English printings (a German or
+  Japanese printing has every price null), so the user asked for English prices with a mark: a
+  scan keeps the English printing's id and prices, the language, and the card's picture in that
+  language when Scryfall has it; prices then read "EN price". Recognition of a non-English
+  bottom line and "Change printing" store cards the same way (before, they took the unpriced
+  foreign printing). The note goes by the stored printing's language (`printingLang`, DB v7):
+  NEO's Japanese basics exist only in Japanese and carry their own prices. On the phone: v7
+  migrated after a backup (`temp/db-backup-v6-1017-2205`), 1378 scans kept (a Spanish Island
+  still holds its unpriced Spanish printing until its language is picked again); a card set to
+  German and back showed the German picture with "317,66 Kč (EN price)".
 - Empty Unsorted (user, 2026-10-17: decks can be deleted, Unsorted couldn't be cleared). Its ⋮
   menu has "Empty", confirmed; the cards and photos go for good, as a deleted deck's do.
 - Decks out of the total (user, 2026-10-17: decks of printed proxies). A deck's menu has "Count

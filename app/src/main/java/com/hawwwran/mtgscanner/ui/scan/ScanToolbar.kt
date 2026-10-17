@@ -31,8 +31,10 @@ import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
+import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.recognition.CardChoice
 import com.hawwwran.mtgscanner.ui.formatPriceAge
+import com.hawwwran.mtgscanner.ui.printing.LanguagePicker
 import com.hawwwran.mtgscanner.ui.printing.SetIcon
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
@@ -40,8 +42,8 @@ import com.hawwwran.mtgscanner.ui.rememberNow
 /**
  * What the last scan added, each part a quick edit (the user's design): the image and the name
  * open the scan vs original view (with the likely cards to pick from), the edition chip picks
- * another printing, the finish chip steps to the printing's next finish, the trash deletes a
- * false match.
+ * another printing, the finish chip steps to the printing's next finish, the language chip sets
+ * the card's language ([onLanguageMenu]: its menu is up), the trash deletes a false match.
  */
 @Composable
 fun ScanToolbar(
@@ -49,6 +51,8 @@ fun ScanToolbar(
     onCompare: () -> Unit,
     onEdition: () -> Unit,
     onFinish: () -> Unit,
+    onLanguage: (String) -> Unit,
+    onLanguageMenu: (Boolean) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -87,6 +91,9 @@ fun ScanToolbar(
                         enabled = options.size > 1,
                         label = { Text(finish.label.replaceFirstChar { it.uppercase() }) },
                     )
+                    LanguagePicker(scan.lang, onPick = onLanguage, onOpenChange = onLanguageMenu) { open ->
+                        AssistChip(onClick = open, label = { Text(scan.lang.uppercase(), maxLines = 1) })
+                    }
                 }
                 val now by rememberNow()
                 val pricing by rememberContainer().pricing.collectAsStateWithLifecycle()
@@ -98,8 +105,9 @@ fun ScanToolbar(
                     method?.byPicture == true -> "printing by picture"
                     else -> "printing unverified"
                 }
+                val priceNote = scan.priceNote?.let { " ($it)" }.orEmpty()
                 Text(
-                    listOfNotNull(price?.let { "$it · ${formatPriceAge(scan.pricesAt, now)}" } ?: "no price", note).joinToString(" · "),
+                    listOfNotNull(price?.let { "$it$priceNote · ${formatPriceAge(scan.pricesAt, now)}" } ?: "no price", note).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

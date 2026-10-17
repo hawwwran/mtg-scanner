@@ -71,6 +71,7 @@ import com.hawwwran.mtgscanner.ui.decks.BoardToggle
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
+import com.hawwwran.mtgscanner.ui.printing.changeLanguage
 import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.printing.currentPrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
@@ -198,6 +199,9 @@ fun ScanScreen(
                         onCompare = { if (scan.hasPhoto) comparing = scan.id else editing = scan.id },
                         onEdition = { editing = scan.id },
                         onFinish = { vm.nextFinish(scan) },
+                        onLanguage = { container.changeLanguage(context, scan, it) },
+                        // Per scan: each page of the history has its own menu.
+                        onLanguageMenu = { vm.holdScanning("language ${scan.id}", it) },
                         onDelete = { vm.deleteScan(scan.id) },
                     )
                 }

@@ -7,6 +7,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.Catalog
@@ -370,12 +371,7 @@ class CardRecognizer(
         } else if (read.lang == pinned.lang) {
             pinned
         } else {
-            try {
-                scryfall.cardByCollector(pinned.set, pinned.collectorNumber, read.lang)
-            } catch (e: Exception) {
-                if (!e.isIoOrDbFailure()) throw e
-                null
-            } ?: pinned
+            bestEffort { scryfall.cardByCollector(pinned.set, pinned.collectorNumber, read.lang) } ?: pinned
         }
         return noted.copy(card = printing, method = Method.ZOOMED_LINE, starLine = star)
     }

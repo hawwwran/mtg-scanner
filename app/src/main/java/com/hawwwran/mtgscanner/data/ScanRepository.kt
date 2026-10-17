@@ -64,7 +64,11 @@ class ScanRepository(
 
     fun observe(id: Long): Flow<ScanEntity?> = dao.observe(id)
 
-    /** [starLines]: bottom lines read with the foil star, in this frame or others of the card. [note]: kept after the OCR text. */
+    /**
+     * [starLines]: bottom lines read with the foil star, in this frame or others of the card.
+     * [note]: kept after the OCR text. [shown]: the card's language and picture when not
+     * English ([found] then holds the English printing, see [Localized]).
+     */
     suspend fun add(
         found: Resolution.Found,
         reading: FrameReading,
@@ -74,6 +78,7 @@ class ScanRepository(
         deckId: Long? = null,
         note: String = "",
         board: Board = Board.MAIN,
+        shown: Localized? = null,
     ): Long {
         val file = withContext(Dispatchers.IO) { savePhoto(photo) }
         val scan = ScanEntity(
@@ -81,7 +86,7 @@ class ScanRepository(
             source = source.name,
             photoPath = file.absolutePath,
             ocrText = reading.ocrText + found.zoomNote + note,
-        ).withMatch(found).copy(starLines = StarLine.joinAll(starLines), deckId = deckId, board = board.name)
+        ).withMatch(found).shownIn(shown).copy(starLines = StarLine.joinAll(starLines), deckId = deckId, board = board.name)
         try {
             return try {
                 dao.insert(scan)
@@ -124,13 +129,14 @@ class ScanRepository(
         found: Resolution.Found,
         reading: FrameReading,
         starLines: Set<StarLine>,
+        shown: Localized? = null,
     ): UpgradeResult = updates.withLock {
         val scan = dao.get(id) ?: return@withLock UpgradeResult.GONE
         if (scan.methodEnum == Method.MANUAL) {
             addStarLinesLocked(scan, starLines)
             return@withLock UpgradeResult.KEPT_BY_HAND
         }
-        val upgraded = scan.withMatch(found).copy(
+        val upgraded = scan.withMatch(found).shownIn(shown).copy(
             nameAgrees = found.nameAgrees ?: scan.nameAgrees,
             ocrText = scan.ocrText + "\n--- upgraded from a later frame ---\n" + reading.ocrText + found.zoomNote,
             starLines = StarLine.merged(scan.starLines, starLines),
@@ -141,14 +147,40 @@ class ScanRepository(
 
     /**
      * The user picked another printing of the scanned card, or another card; photo stays, and
-     * the OCR text notes what the recognizer had chosen (to measure it later). Finishes even if
-     * the screen that asked is closed meanwhile.
+     * the OCR text notes what the recognizer had chosen (to measure it later). [printing] is
+     * looked up for the scan as it is then (its language). Finishes even if the screen that
+     * asked is closed meanwhile.
      */
-    suspend fun changePrinting(id: Long, card: suspend () -> ScryfallCard) = withContext(NonCancellable) {
-        picks.withLock { changePrinting(id, card()) }
+    suspend fun changePrinting(id: Long, printing: suspend (ScanEntity) -> Localized) = withContext(NonCancellable) {
+        picks.withLock {
+            val scan = dao.get(id) ?: return@withLock
+            changePrinting(id, printing(scan))
+        }
     }
 
-    private suspend fun changePrinting(id: Long, card: ScryfallCard) {
+    /**
+     * The user set the physical card's language: the scan keeps its printing's English data
+     * ([printing], looked up for the scan as it is then; null when the lookup failed: only the
+     * language changes) and shows the card in [lang]. In order with printing picks.
+     */
+    suspend fun changeLanguage(id: Long, lang: String, printing: suspend (ScanEntity) -> Localized?) = withContext(NonCancellable) {
+        picks.withLock {
+            val looked = dao.get(id)?.let { printing(it) }
+            updates.withLock {
+                val scan = dao.get(id) ?: return@withLock
+                val note = "\n--- language set by hand; was ${scan.lang.uppercase()} ---"
+                // Looked up for this printing: an upgrade landing meanwhile made it another.
+                val match = looked?.takeIf { it.card.set == scan.setCode && it.card.collectorNumber == scan.collectorNumber }
+                val updated = match
+                    ?.let { scan.withMatch(Resolution.Found(it.card, Method.MANUAL, null)).copy(method = scan.method, nameAgrees = scan.nameAgrees) }
+                    ?: scan
+                dao.update(updated.copy(lang = lang, imageUrl = match?.imageUrl ?: updated.imageUrl, ocrText = scan.ocrText + note))
+            }
+        }
+    }
+
+    private suspend fun changePrinting(id: Long, printing: Localized) {
+        val card = printing.card
         updates.withLock {
             val scan = dao.get(id) ?: return@withLock
             val otherCard = card.name != scan.name
@@ -158,9 +190,8 @@ class ScanRepository(
             // A title that agreed with the old card names another one than the pick; whether one
             // that disagreed names the pick isn't known.
             val nameAgrees = if (!otherCard) scan.nameAgrees else if (scan.nameAgrees == true) false else null
-            // The language is the physical card's, read off it; the picked printing may not exist in it.
-            val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees))
-            dao.update(updated.copy(lang = scan.lang, ocrText = scan.ocrText + note))
+            val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees)).shownIn(printing)
+            dao.update(updated.copy(ocrText = scan.ocrText + note))
         }
     }
 
@@ -412,6 +443,20 @@ class ScanRepository(
 /** How long Recently deleted keeps a card. */
 const val TRASH_DAYS = 30L
 
+/**
+ * A printing as a scan keeps it: [card] is the English printing (Scryfall prices no other
+ * language; the user: "use EN prices"), [lang] the physical card's language, and [imageUrl] its
+ * picture in that language when Scryfall has one.
+ */
+class Localized(val card: ScryfallCard, val lang: String, val imageUrl: String?)
+
+/** The language and picture of [shown] over the English printing's data; null changes nothing. */
+private fun ScanEntity.shownIn(shown: Localized?): ScanEntity =
+    shown?.let { copy(lang = it.lang, imageUrl = it.imageUrl ?: imageUrl) } ?: this
+
+/** "EN price" when the price is another printing's than the card's language (Scryfall prices English ones); else null. */
+val ScanEntity.priceNote: String? get() = "${printingLang.uppercase()} price".takeIf { printingLang != lang }
+
 /** How the stored match was made, if the name still exists. */
 val ScanEntity.methodEnum: Method? get() = Method.entries.firstOrNull { it.name == method }
 
@@ -434,6 +479,7 @@ private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {
         setName = card.setName,
         collectorNumber = card.collectorNumber,
         lang = card.lang,
+        printingLang = card.lang,
         rarity = card.rarity,
         imageUrl = card.normalImageUrl,
         priceEur = prices.eur,

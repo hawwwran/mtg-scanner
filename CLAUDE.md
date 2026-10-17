@@ -146,6 +146,14 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   `backup.json` (every scan column but ids and the photo path, decks by a key) and the photos
   under `photos/`; a new `ScanEntity` column has to go into `BackupScan` too. Import stages
   first and inserts in one transaction.
+- A scan keeps the English printing's data (`scryfallId`, prices: Scryfall prices no other
+  language; the user: "use EN prices"); `lang` is the physical card's language and `imageUrl` its
+  picture in it when Scryfall has one (`Localized`, `ScryfallClient.localized`); `printingLang`
+  is the stored printing's (not English for printings Scryfall has only in Japanese, like NEO's
+  basics). Recognition reading a "DE" bottom line, a printing picked by hand and the language set
+  by hand (detail screen, the toolbar's chip) all store it so; a price whose printing's language
+  isn't the card's says so ("EN price", `priceNote`). An upgrade from a frame that read no
+  language keeps the scan's (the user may have set it).
 - Prices show through `Pricing` (`AppContainer.pricing`: the currency from `Settings` and the
   `ExchangeRates`), never a market's column directly: totals, sorting, the toolbar and rows.
   The detail screen also lists both markets' own prices.
@@ -226,8 +234,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 6 (4: deck parts, 5: the `trash`
-  table, 6: `decks.inTotal`); Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 7 (4: deck parts, 5: the `trash`
+  table, 6: `decks.inTotal`, 7: `scans.printingLang`); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

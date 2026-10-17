@@ -68,6 +68,20 @@ class BackupFileTest {
     }
 
     @Test
+    fun `a file from before the price language keeps the card's own`() {
+        // Until then a scan held the printing in the card's language (Japanese-only basics among them).
+        val japanese = scan.copy(lang = "ja", printingLang = "ja").toBackup(deck = null, photo = "").copy(printingLang = null)
+        assertEquals("ja", japanese.toEntity(deckId = null, photoPath = "").printingLang)
+    }
+
+    @Test
+    fun `a price is marked as another printing's only when it is`() {
+        assertEquals("EN price", scan.copy(lang = "de", printingLang = "en").priceNote)
+        assertEquals(null, scan.copy(lang = "ja", printingLang = "ja").priceNote)
+        assertEquals(null, scan.priceNote)
+    }
+
+    @Test
     fun `a file from before deck parts reads as main`() {
         val old = """{"deck":null,"photo":"photos/a.jpg","createdAt":1,"source":"CAMERA","ocrText":"","scryfallId":"x","name":"Forest",""" +
             """"setCode":"hou","setName":"H","collectorNumber":"189","lang":"en","rarity":"common","imageUrl":null,"priceEur":null,""" +

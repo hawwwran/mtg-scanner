@@ -75,6 +75,12 @@ data class ScanEntity(
     val colorIdentity: String? = null,
     /** [com.hawwwran.mtgscanner.data.Board] name: commander, main deck, sideboard or maybe. */
     @ColumnInfo(defaultValue = "MAIN") val board: String = "MAIN",
+    /**
+     * The language of the printing whose data (id, prices) the scan keeps: English whenever
+     * Scryfall has the printing in English, while [lang] is the physical card's (see
+     * [com.hawwwran.mtgscanner.data.Localized]).
+     */
+    @ColumnInfo(defaultValue = "en") val printingLang: String = "en",
 ) : PricedCopy {
     /** A card added by name has none ([photoPath] empty). */
     val hasPhoto: Boolean get() = photoPath.isNotEmpty()
@@ -255,7 +261,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 6)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 7)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -300,6 +306,14 @@ abstract class ScanDatabase : RoomDatabase() {
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE decks ADD COLUMN inTotal INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /** The stored printing's language; until now a scan's data was in the card's own language. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scans ADD COLUMN printingLang TEXT NOT NULL DEFAULT 'en'")
+                db.execSQL("UPDATE scans SET printingLang = lang")
             }
         }
 

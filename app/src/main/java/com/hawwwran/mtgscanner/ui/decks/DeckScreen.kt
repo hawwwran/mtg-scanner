@@ -71,6 +71,7 @@ import com.hawwwran.mtgscanner.data.SortKey
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
+import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.data.sortScans
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
@@ -285,7 +286,11 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(price ?: "–", style = MaterialTheme.typography.titleSmall)
-            Text(formatPriceAge(scan.pricesAt, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                listOfNotNull(formatPriceAge(scan.pricesAt, now), scan.priceNote?.takeIf { price != null }).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

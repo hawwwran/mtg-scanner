@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.AppContainer
+import com.hawwwran.mtgscanner.data.Localized
+import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.isIoOrDbFailure
@@ -84,26 +86,48 @@ private suspend fun newestOrNone(scryfall: ScryfallClient, oracleId: String): Li
 
 /**
  * Saves [card] as [scan]'s printing in the background (leaving the screen mustn't drop a pick
- * halfway), in the scan's language when Scryfall has that printing in it: the language is the
- * physical card's, read off it. Another card's crop goes first: it was cut by looking for the
+ * halfway), shown in the scan's language when Scryfall has the printing in it: the language is
+ * the physical card's, read off it. Another card's crop goes first: it was cut by looking for the
  * old card in the photo, which may be another card in view, and a screen showing the scan under
  * its new name mustn't find it meanwhile.
  */
 fun AppContainer.changePrinting(context: Context, scan: ScanEntity, card: ScryfallCard): Deferred<Unit?> =
     inBackground(context, "Couldn't change the printing") {
         if (card.name != scan.name) crops.forget(scan.photoPath)
-        scans.changePrinting(scan.id) { scryfall.inLanguage(card, scan.lang) }
+        scans.changePrinting(scan.id) { current -> scryfall.localized(card, current.lang) }
     }
 
-/** [card] in [lang] when Scryfall has that printing in it, else as listed (also on failure). */
-suspend fun ScryfallClient.inLanguage(card: ScryfallCard, lang: String): ScryfallCard {
-    if (lang == card.lang) return card
-    return try {
-        cardByCollector(card.set, card.collectorNumber, lang) ?: card
-    } catch (e: Exception) {
-        if (!e.isIoOrDbFailure()) throw e
-        card
+/**
+ * Sets the physical card's language in the background: shown in it, priced as the English
+ * printing. A failed lookup changes nothing (and says so); a printing Scryfall doesn't know
+ * changes only the language.
+ */
+fun AppContainer.changeLanguage(context: Context, scan: ScanEntity, lang: String): Deferred<Unit?> =
+    inBackground(context, "Couldn't change the language") {
+        scans.changeLanguage(scan.id, lang) { current ->
+            scryfall.cardByCollector(current.setCode, current.collectorNumber, null)
+                ?.takeIf { it.name == current.name }
+                ?.let { scryfall.localized(it, lang) }
+        }
     }
+
+/**
+ * [card] as a scan keeps it for a card in [lang] ([Localized]): the English printing's data, the
+ * picture in [lang] when Scryfall has the printing in it. A failed lookup leaves [card] as it is.
+ */
+suspend fun ScryfallClient.localized(card: ScryfallCard, lang: String): Localized {
+    // The same card: a set can number other cards alike in other languages.
+    val english = if (card.lang == "en") {
+        card
+    } else {
+        bestEffort { cardByCollector(card.set, card.collectorNumber, null) }?.takeIf { it.lang == "en" && it.name == card.name } ?: card
+    }
+    val shown = when (lang) {
+        english.lang -> english
+        card.lang -> card
+        else -> bestEffort { cardByCollector(card.set, card.collectorNumber, lang) }?.takeIf { it.lang == lang && it.name == card.name }
+    }
+    return Localized(english, lang, (shown ?: english).normalImageUrl)
 }
 
 @Composable

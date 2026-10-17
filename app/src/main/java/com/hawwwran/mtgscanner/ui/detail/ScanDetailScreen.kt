@@ -51,6 +51,7 @@ import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
+import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
@@ -62,6 +63,8 @@ import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
+import com.hawwwran.mtgscanner.ui.printing.LanguagePicker
+import com.hawwwran.mtgscanner.ui.printing.changeLanguage
 import com.hawwwran.mtgscanner.ui.printing.changePrinting
 import com.hawwwran.mtgscanner.ui.printing.currentPrinting
 import com.hawwwran.mtgscanner.ui.rememberContainer
@@ -122,10 +125,15 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                 }
                 LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { if (s.hasPhoto) comparing = true }
             }
-            OutlinedButton(onClick = onTakePhoto) {
-                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (s.hasPhoto) "Retake photo" else "Take photo")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onTakePhoto) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (s.hasPhoto) "Retake photo" else "Take photo")
+                }
+                LanguagePicker(s.lang, onPick = { container.changeLanguage(context, s, it) }) { open ->
+                    OutlinedButton(onClick = open) { Text("Language: ${s.lang.uppercase()} ▾") }
+                }
             }
             val owned = s.finish
             val options = s.finishOptions
@@ -260,7 +268,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         "Set" to "${s.setName} (${s.setCode.uppercase()}) #${s.collectorNumber}",
         "Language / rarity" to "${s.lang.uppercase()} · ${s.rarity}",
         "Finish" to finish,
-        "Price" to (pricing.of(s)?.let(pricing::format) ?: "–"),
+        "Price" to (pricing.of(s)?.let { pricing.format(it) + (s.priceNote?.let { note -> " ($note)" } ?: "") } ?: "–"),
         "Cardmarket" to prices(owned, s.pricesEur, Pricing(Money.EUR, null)::format),
         "TCGplayer" to prices(owned, s.pricesUsd, Pricing(Money.USD, null)::format),
         "Prices fetched" to formatPriceAge(s.pricesAt, now),

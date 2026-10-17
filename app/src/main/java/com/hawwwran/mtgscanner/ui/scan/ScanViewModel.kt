@@ -17,6 +17,7 @@ import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.hawwwran.mtgscanner.MtgScannerApp
 import com.hawwwran.mtgscanner.data.Destination
+import com.hawwwran.mtgscanner.data.Localized
 import com.hawwwran.mtgscanner.data.ScanSource
 import com.hawwwran.mtgscanner.data.UpgradeResult
 import com.hawwwran.mtgscanner.data.db.ScanEntity
@@ -38,7 +39,7 @@ import com.hawwwran.mtgscanner.recognition.ScanVoter
 import com.hawwwran.mtgscanner.recognition.StallWatch
 import com.hawwwran.mtgscanner.recognition.StarLine
 import com.hawwwran.mtgscanner.recognition.StarTracker
-import com.hawwwran.mtgscanner.ui.printing.inLanguage
+import com.hawwwran.mtgscanner.ui.printing.localized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -257,7 +258,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 Log.d(TAG, "Gallery OCR:\n${reading.ocrText}")
                 when (val result = recognizer.resolve(reading, photo = bitmap)) {
                     is Resolution.Found -> {
-                        val id = scans.add(result, reading, bitmap, ScanSource.GALLERY, deckId = into.deckId, board = into.board)
+                        val (found, shown) = result.inEnglish()
+                        val id = scans.add(found, reading, bitmap, ScanSource.GALLERY, deckId = into.deckId, board = into.board, shown = shown)
                         _events.emit(ScanEvent.OpenScan(id))
                     }
                     is Resolution.NotFound -> _events.emit(ScanEvent.Message(result.reason))
@@ -310,30 +312,31 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 when (val result = recognizer.resolve(reading, hints, frame)) {
                     is Resolution.NotFound -> onNotFound(reading, obs, frame, into, epoch, result.reason)
                     is Resolution.Found -> {
-                        val card = result.card
+                        val (found, shown) = result.inEnglish()
+                        val card = found.card
                         voter.resolved(obs, card.name, card.set)
                         // Read inside the card's outline when another card was in view: a scan of
                         // this presence (a Skip below) gets it like any frame's.
-                        result.starLine?.let { noteStar(it, epoch) }
-                        val lines = starLines + stars.linesOf(epoch) + setOfNotNull(result.starLine)
+                        found.starLine?.let { noteStar(it, epoch) }
+                        val lines = starLines + stars.linesOf(epoch) + setOfNotNull(found.starLine)
                         // Before the lock: it may take a picture match.
-                        val copyOf = anotherCopyOf(card, result.method, epoch, frame)
+                        val copyOf = anotherCopyOf(card, found.method, epoch, frame)
                         // Locked so two resolutions finishing together can't both decide "Add"
                         // before either is recorded.
                         val (id, upgraded, missedStars) = addLock.withLock {
-                            val decided = repeatGuard.decide(card.id, card.name, result.method, epoch)
+                            val decided = repeatGuard.decide(card.id, card.name, found.method, epoch)
                             val decision = if (copyOf != null && decided == RepeatGuard.Decision.Upgrade(copyOf)) RepeatGuard.Decision.Add else decided
-                            Log.d(TAG, "$obs is ${card.set}/${card.collectorNumber} ${card.name} via ${result.method} (epoch $epoch): $decision")
+                            Log.d(TAG, "$obs is ${card.set}/${card.collectorNumber} ${card.name} (${shown.lang}) via ${found.method} (epoch $epoch): $decision")
                             if (decision == RepeatGuard.Decision.Skip) return@launch
                             if (decision == RepeatGuard.Decision.Add && correctedTo(card, epoch)) return@launch
                             val upgradeOf = (decision as? RepeatGuard.Decision.Upgrade)?.scanId
-                            val upgrade = upgradeOf?.let { scans.upgrade(it, result, reading, lines) }
+                            val upgrade = upgradeOf?.let { scans.upgrade(it, found, reading, lines, keptLanguage(it, reading, shown)) }
                             // The user's own pick of the printing stands; nothing changed to announce.
                             if (upgrade == UpgradeResult.KEPT_BY_HAND) return@launch
                             val upgradedId = upgradeOf?.takeIf { upgrade == UpgradeResult.UPGRADED }
-                            val id = upgradedId ?: scans.add(result, reading, frame, ScanSource.CAMERA, lines, into.deckId, board = into.board)
-                            repeatGuard.recorded(id, card.id, card.name, result.method, epoch)
-                            cardInView.added(CardInView.Scan(id, card.id, card.name, result.method.name), epoch)
+                            val id = upgradedId ?: scans.add(found, reading, frame, ScanSource.CAMERA, lines, into.deckId, board = into.board, shown = shown)
+                            repeatGuard.recorded(id, card.id, card.name, found.method, epoch)
+                            cardInView.added(CardInView.Scan(id, card.id, card.name, found.method.name), epoch)
                             val missed = stars.follow(id, lines, epoch)
                             Triple(id, upgradedId != null, missed)
                         }
@@ -386,6 +389,25 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         val (scanId, addedAs) = repeatGuard.last(epoch) ?: return false
         val scan = scans.pickedByHand(scanId) ?: return false
         return scan.scryfallId == card.id || (scan.name == card.name && addedAs != card.name)
+    }
+
+    /**
+     * The match as a scan keeps it ([Localized]): a card read in another language is the English
+     * printing (the only one Scryfall prices), with its language and picture kept apart.
+     */
+    private suspend fun Resolution.Found.inEnglish(): Pair<Resolution.Found, Localized> {
+        val shown = container.scryfall.localized(card, card.lang)
+        return copy(card = shown.card) to shown
+    }
+
+    /**
+     * An upgrade from a frame that read no language (no bottom line, or one without it) keeps the
+     * scan's: the user may have set it by hand.
+     */
+    private suspend fun keptLanguage(scanId: Long, reading: FrameReading, shown: Localized): Localized {
+        if (reading.collector?.lang != null || shown.lang != "en") return shown
+        val lang = scans.get(scanId)?.lang ?: return shown
+        return if (lang == shown.lang) shown else container.scryfall.localized(shown.card, lang)
     }
 
     /** Where an unidentified card came from, to tell whether it is still in view when the user picks. */
@@ -472,8 +494,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         clearUnidentified()
         viewModelScope.launch {
             try {
-                // The language the bottom line was read in, when Scryfall has the printing in it.
-                val printing = u.reading.collector?.lang?.let { container.scryfall.inLanguage(card, it) } ?: card
+                // In the language the bottom line was read in, priced as the English printing.
+                val shown = container.scryfall.localized(card, u.reading.collector?.lang ?: card.lang)
+                val printing = shown.card
                 val nameAgrees = u.reading.name?.let { printing.isNamed(it.name) }
                 val id = addLock.withLock {
                     val inView = when (val o = u.origin) {
@@ -483,7 +506,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     val epoch = voter.presenceEpoch
                     val lines = if (inView) stars.linesOf(epoch) else emptySet()
                     val found = Resolution.Found(printing, Method.MANUAL, nameAgrees)
-                    val id = scans.add(found, u.reading, u.frame, ScanSource.CAMERA, lines, u.into.deckId, PICKED_NOTE, u.into.board)
+                    val id = scans.add(found, u.reading, u.frame, ScanSource.CAMERA, lines, u.into.deckId, PICKED_NOTE, u.into.board, shown)
                     if (inView) {
                         when (val o = u.origin) {
                             is Origin.Stalled -> voter.adopt(printing.name, printing.set, SystemClock.elapsedRealtime())

@@ -71,6 +71,8 @@ data class BackupScan(
     val colorIdentity: String?,
     /** Missing in files from before deck parts: main. */
     val board: String = "MAIN",
+    /** Missing in files from before it: the card's own language, whose printing a scan kept then. */
+    val printingLang: String? = null,
 )
 
 @Serializable
@@ -79,7 +81,7 @@ data class BackupSettings(val currency: String, val beep: Boolean, val vibrate: 
 fun ScanEntity.toBackup(deck: Int?, photo: String) = BackupScan(
     deck, photo, createdAt, source, ocrText, scryfallId, name, setCode, setName, collectorNumber, lang, rarity, imageUrl,
     priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched, pricesAt, method, nameAgrees, finishes, starLines,
-    finishByHand, colorIdentity, board,
+    finishByHand, colorIdentity, board, printingLang,
 )
 
 /** Unsorted ([deckId] null) has no parts: its cards are main whatever the file says. */
@@ -90,6 +92,7 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String) = ScanEntity(
     priceUsdEtched = priceUsdEtched, pricesAt = pricesAt, method = method, nameAgrees = nameAgrees, finishes = finishes,
     starLines = starLines, finishByHand = finishByHand, deckId = deckId, colorIdentity = colorIdentity,
     board = if (deckId == null) Board.MAIN.name else board,
+    printingLang = printingLang ?: lang,
 )
 
 /** The decks as the file keeps them, numbered from 1. */
