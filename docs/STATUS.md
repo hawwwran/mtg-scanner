@@ -152,6 +152,24 @@ Last updated: 2026-10-17
   Bearer / Court of Grace (a number misread to another card of the title's own set while the
   title didn't override; the resolver now logs why), and a false card that is the first of a
   fresh presence is still added.
+- Empty Unsorted (user, 2026-10-17: decks can be deleted, Unsorted couldn't be cleared). Its ⋮
+  menu has "Empty", confirmed; the cards and photos go for good, as a deleted deck's do.
+- Decks out of the total (user, 2026-10-17: decks of printed proxies). A deck's menu has "Count
+  in the total" (checked by default); unchecked, the decks list shows its price greyed with
+  "not in total" and the "All:" sum leaves its price out (its cards still count). DB v6
+  (`decks.inTotal`), rehearsed on a copy of the phone's DB (schema as Room expects, all scans
+  and decks kept, all counted); backups carry it. On the phone: migrated after a backup
+  (`temp/db-backup-v5-1017-2018`), 1013 scans and 12 decks kept.
+- Retake photo (user, 2026-10-17: a photo with fingers on the card; a repainted card added by
+  name has none). The detail screen's "Retake photo" ("Take photo" without one) opens a camera
+  screen with the scanner's zoom, torch and a shutter; the picture replaces the stored photo
+  (its crop is made anew) in the background and the screen closes. Installed; not yet tried.
+- Commanders (user, 2026-10-17): the detail screen's part toggle has "Cmdr" next to Main / Side
+  / Maybe, for any number of cards (partners, a background). A commander is a deck part of its
+  own (`Board.COMMANDER`: no schema change, backups and the bin keep it), listed above the main
+  deck with its count and total, and exported first under "Commander" in the decklist. The
+  scanner and add by name don't offer it; moved to another deck, a commander is main there.
+  Checked on the phone (Goblin Lackey marked, listed on top, put back into Main).
 - Scanner history and overlays (user, 2026-10-16): the toolbar swipes back through the target
   deck's 30 newest scans to fix one (scanning holds while an earlier one shows, "N back"), and
   returns to the newest on the next add. Big pause icon while not reading, play blink when it

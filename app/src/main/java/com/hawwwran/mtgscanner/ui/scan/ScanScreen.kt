@@ -1,29 +1,14 @@
 package com.hawwwran.mtgscanner.ui.scan
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
-import android.util.Size
-import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.CameraState
-import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.lifecycle.awaitInstance
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,10 +63,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Observer
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hawwwran.mtgscanner.ui.compare.ChooseCardDialog
@@ -384,66 +365,12 @@ private fun Controls(
 
 @Composable
 private fun CameraPreview(vm: ScanViewModel, torch: Boolean, zoom: Float) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var camera by remember { mutableStateOf<Camera?>(null) }
-    val previewView = remember {
-        PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FIT_CENTER
-            // TextureView: composes cleanly with overlays and shows up in screenshots.
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            // Tap to focus: close-ups of the collector line sit near the minimum focus distance.
-            setOnTouchListener { view, event ->
-                if (event.action == MotionEvent.ACTION_UP) {
-                    val point = meteringPointFactory.createPoint(event.x, event.y)
-                    camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
-                    view.performClick()
-                }
-                true
-            }
-        }
-    }
-
-    LaunchedEffect(lifecycleOwner) {
-        val provider = ProcessCameraProvider.awaitInstance(context)
-        // 4:3 at ~1440x1920 upright: enough pixels that the tiny collector line reaches the
-        // ~16 px character height ML Kit wants when the card fills most of the frame.
-        val resolution = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-            .setResolutionStrategy(
-                ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
-            )
-            .build()
-        val preview = Preview.Builder().setResolutionSelector(resolution).build()
-            .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-        val analysis = ImageAnalysis.Builder()
-            .setResolutionSelector(resolution)
+    val analysis = remember(vm) {
+        ImageAnalysis.Builder()
+            .setResolutionSelector(CARD_RESOLUTION)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
             .also { it.setAnalyzer(vm.analysisExecutor, vm.analyzer) }
-        provider.unbindAll()
-        camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
     }
-    DisposableEffect(lifecycleOwner) {
-        onDispose { ProcessCameraProvider.getInstance(context).get().unbindAll() }
-    }
-    // CameraX drops zoom and torch when the lifecycle stops (screen off, another app) and the
-    // camera reopens at 1×, so both are set each time it opens, not only when they change.
-    DisposableEffect(camera, torch, zoom) {
-        val cam = camera ?: return@DisposableEffect onDispose {}
-        val cameraState = cam.cameraInfo.cameraState
-        val apply = Observer<CameraState> { state ->
-            if (state.type == CameraState.Type.OPEN) {
-                cam.cameraControl.enableTorch(torch)
-                cam.cameraControl.setZoomRatio(zoom)
-            }
-        }
-        cameraState.observe(lifecycleOwner, apply)
-        onDispose { cameraState.removeObserver(apply) }
-    }
-
-    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+    BackCameraPreview(listOf(analysis), torch, zoom)
 }
-
-private fun Context.hasCameraPermission() =
-    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

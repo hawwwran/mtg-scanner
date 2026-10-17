@@ -140,6 +140,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
 
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var emptying by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -181,10 +182,10 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                         IconButton(onClick = { addingByName = true }) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
                         IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
                         if (deckId == null) {
-                            DeckMenuButton(null, deckName(null), files)
+                            DeckMenuButton(null, deckName(null), files, onEmpty = { emptying = true }.takeIf { scans.isNotEmpty() })
                         } else {
                             // Once the deck is read: its name goes into file names and messages.
-                            deck?.let { d -> DeckMenuButton(d.id, d.name, files, onRename = { renaming = true }, onDelete = { deleting = true }) }
+                            deck?.let { d -> DeckMenuButton(d.id, d.name, files, d.inTotal, onRename = { renaming = true }, onDelete = { deleting = true }) }
                         }
                     },
                 )
@@ -235,6 +236,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val current = deck
     if (renaming && current != null) RenameDeckDialog(current, onClose = { renaming = false })
     if (deleting && current != null) DeleteDeckDialog(current, scans.size, onClose = { deleting = false }, onDeleted = onBack)
+    if (emptying) EmptyUnsortedDialog(scans.size, onClose = { emptying = false })
 }
 
 @Composable

@@ -52,6 +52,22 @@ class BackupFileTest {
     }
 
     @Test
+    fun `commanders come first, under their own heading`() {
+        val atraxa = scan.copy(name = "Atraxa, Praetors' Voice", setCode = "c16", collectorNumber = "28", board = "COMMANDER")
+        val tymna = scan.copy(name = "Tymna the Weaver", setCode = "c16", collectorNumber = "48", board = "COMMANDER")
+        val text = decklist(listOf(scan.copy(board = "MAIN"), tymna, atraxa))
+        assertEquals("Commander\n1 Atraxa, Praetors' Voice (C16) 28\n1 Tymna the Weaver (C16) 48\n\nDeck\n1 Forest (HOU) 189", text)
+    }
+
+    @Test
+    fun `a deck left out of the total stays out, one from an older file counts`() {
+        val proxies = DeckEntity(id = 7, name = "Proxies", createdAt = 5, inTotal = false)
+        assertEquals(false, backupDecks(listOf(proxies)).getValue(7).inTotal)
+        val old = """{"key":1,"name":"Green","createdAt":5}"""
+        assertEquals(true, kotlinx.serialization.json.Json.decodeFromString(BackupDeck.serializer(), old).inTotal)
+    }
+
+    @Test
     fun `a file from before deck parts reads as main`() {
         val old = """{"deck":null,"photo":"photos/a.jpg","createdAt":1,"source":"CAMERA","ocrText":"","scryfallId":"x","name":"Forest",""" +
             """"setCode":"hou","setName":"H","collectorNumber":"189","lang":"en","rarity":"common","imageUrl":null,"priceEur":null,""" +

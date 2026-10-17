@@ -107,10 +107,9 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val recognizer = container.recognizer
     private val scans = container.scans
 
-    // The zoom suits whatever holds the phone over the card (a scanning box), so it stays as left.
-    private val prefs = app.getSharedPreferences("scanner", Context.MODE_PRIVATE)
+    private val prefs = app.getSharedPreferences(SCANNER_PREFS, Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(ScanUiState(zoom = prefs.getFloat(ZOOM_KEY, 1f)))
+    private val _state = MutableStateFlow(ScanUiState(zoom = cameraZoom(app)))
     val state: StateFlow<ScanUiState> = _state
 
     private val _events = MutableSharedFlow<ScanEvent>(extraBufferCapacity = 8)
@@ -217,6 +216,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
      * the camera is still the one scanned; after longer it may be another copy of it.
      */
     fun shown() {
+        // The photo screen may have changed it meanwhile.
+        _state.update { it.copy(zoom = cameraZoom(getApplication())) }
         val now = SystemClock.elapsedRealtime()
         val away = hiddenAt?.let { now - it }
         hiddenAt = null
@@ -239,8 +240,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleTorch() = _state.update { it.copy(torch = !it.torch) }
 
     fun toggleZoom() {
-        val zoom = if (_state.value.zoom > 1f) 1f else 2f
-        prefs.edit { putFloat(ZOOM_KEY, zoom) }
+        val zoom = nextZoom(_state.value.zoom)
+        setCameraZoom(getApplication(), zoom)
         _state.update { it.copy(zoom = zoom) }
     }
 
@@ -629,7 +630,6 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "ScanViewModel"
-        const val ZOOM_KEY = "zoom"
 
         /** Away from the scanner up to this long, the card in view still counts as the one scanned. */
         const val SAME_CARD_AWAY_MS = 60_000L

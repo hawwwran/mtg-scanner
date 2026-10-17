@@ -201,18 +201,22 @@ class ScanRepository(
     suspend fun setBoard(id: Long, board: Board) = updates.withLock { dao.setBoard(id, board.name) }
 
     /**
-     * A better photo of the scan's card (taken once it settled): replaces the stored one, whose
-     * files (photo and card crop) go. Nothing changes when the scan is gone meanwhile.
+     * A better photo of the scan's card, taken once it settled or by the user (a hand was on the
+     * first; a card added by name has none): replaces the stored one, whose files (photo and
+     * card crop) go. Nothing changes when the scan is gone meanwhile.
      */
     suspend fun replacePhoto(id: Long, photo: Bitmap) {
         val file = withContext(Dispatchers.IO) { savePhoto(photo) }
-        val old = updates.withLock {
-            val scan = dao.get(id)
-            if (scan == null || !scan.hasPhoto) null else scan.photoPath.also { dao.setPhoto(id, file.absolutePath) }
-        }
+        val old = updates.withLock { dao.get(id)?.photoPath?.also { dao.setPhoto(id, file.absolutePath) } }
         withContext(Dispatchers.IO) {
             if (old == null) file.delete() else scanFiles(old).forEach { it.delete() }
         }
+    }
+
+    /** Every card in Unsorted, photos included, gone for good as a deleted deck's are (not to Recently deleted). */
+    suspend fun emptyUnsorted() = withContext(NonCancellable) {
+        val photos = updates.withLock { db.withTransaction { dao.photosInDeck(null).also { dao.deleteUnsorted() } } }
+        withContext(Dispatchers.IO) { photos.flatMap(::scanFiles).forEach { it.delete() } }
     }
 
     /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */

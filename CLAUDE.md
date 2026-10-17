@@ -72,7 +72,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - `data/`: Room `ScanEntity` + `ScanRepository`, which also stores the scan photo (JPEG, long
   side ≤ 2000 px) in files dir.
   Decks (`DeckEntity`; a scan is one physical card in at most one deck, deleting a deck
-  deletes its scans) via `DeckRepository`; the deck list reads a lighter row (`DeckCard`) that
+  deletes its scans; `inTotal` false leaves a deck of proxies out of the sum over all decks)
+  via `DeckRepository`; the deck list reads a lighter row (`DeckCard`) that
   shares the finish and price logic (`PricedCopy`) with `ScanEntity`. Scan rows are updated
   only through `ScanRepository`, under its lock (upgrade and changePrinting write whole rows),
   including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
@@ -117,7 +118,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   gone: the deck is looked up first, since a failed insert caught inside the transaction rolls
   the whole restore back silently); entries go after `TRASH_DAYS` or when emptied
   (`purgeOldTrash` at launch, `emptyTrash`). The bin stores a scan as a `BackupScan`, so a new
-  `ScanEntity` column goes there too. Deleting a deck still deletes its cards for good.
+  `ScanEntity` column goes there too. Deleting a deck still deletes its cards for good, and so
+  does emptying Unsorted (its ⋮ menu).
   Work that must outlive a screen (refresh, deck changes, deletes) runs through
   `AppContainer.inBackground`.
 - `vision/`: image matching (`tools/carddb/README.md` has the design). `CardHasher` and
@@ -126,9 +128,16 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   detection, hashing and search; `CardDbUpdater` installs new databases from
   `BuildConfig.CARDDB_URL` (empty = off). `MatScope` releases OpenCV Mats: their pixels are
   native memory the GC doesn't account for.
-- Deck parts (`Board`: main, side, maybe): a scan's `board`; the scanner adds to the target
-  deck's part (`DeckRepository.destination()`, taken when a card is accepted), Unsorted has
-  none. A deck lists its parts apart; decklists export them under Deck / Sideboard / Maybeboard.
+- Deck parts (`Board`: commander, main, side, maybe): a scan's `board`; the scanner adds to the
+  target deck's part (`DeckRepository.destination()`, taken when a card is accepted; never
+  commander, which only the detail screen sets, for any number of cards; moved to another deck
+  it is main there), Unsorted has none. A
+  deck lists its parts apart, commanders first; decklists export them under Commander / Deck /
+  Sideboard / Maybeboard.
+- Retake photo (`ui/photo/RetakePhotoScreen`, from the detail screen): a new photo of a scan's
+  card, or a first one for a card added by name (`ScanRepository.replacePhoto`); the card crop
+  follows the new file. It and the scanner share the camera (`ui/scan/BackCamera.kt`: preview,
+  resolution, tap to focus, and the zoom kept for a scanning box).
 - Add by name (`ui/search/AddByNameDialog`): `NameSearch` over the catalog's names, thumbnails
   from Scryfall's image server by a printing id from the image database (no API request), the
   edition sheet for the printing (`CurrentPrinting`: a scan's or the picked one). Such a scan
@@ -217,7 +226,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 5 (4: deck parts, 5: the `trash` table); Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 6 (4: deck parts, 5: the `trash`
+  table, 6: `decks.inTotal`); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

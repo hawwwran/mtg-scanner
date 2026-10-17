@@ -37,9 +37,9 @@ data class Backup(
     }
 }
 
-/** [key] ties scans to it within the file; ids are given anew on import. */
+/** [key] ties scans to it within the file; ids are given anew on import. [inTotal] is missing in files from before it: counted. */
 @Serializable
-data class BackupDeck(val key: Int, val name: String, val createdAt: Long)
+data class BackupDeck(val key: Int, val name: String, val createdAt: Long, val inTotal: Boolean = true)
 
 /** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry ("" for none). */
 @Serializable
@@ -94,12 +94,12 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String) = ScanEntity(
 
 /** The decks as the file keeps them, numbered from 1. */
 fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
-    decks.mapIndexed { i, deck -> deck.id to BackupDeck(i + 1, deck.name, deck.createdAt) }.toMap()
+    decks.mapIndexed { i, deck -> deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal) }.toMap()
 
 /**
  * The text decklist tools take (Arena, Moxfield, Archidekt): "4 Lightning Bolt (M10) 146", one
- * line per printing, by name. With a sideboard or maybe part, each part under its heading
- * ("Deck", "Sideboard", "Maybeboard"), a blank line between them.
+ * line per printing, by name. With commanders, a sideboard or maybe part, each part under its
+ * heading ("Commander", "Deck", "Sideboard", "Maybeboard"), a blank line between them.
  */
 fun decklist(scans: List<ScanEntity>): String {
     val parts = scans.groupBy { Board.of(it.board) }

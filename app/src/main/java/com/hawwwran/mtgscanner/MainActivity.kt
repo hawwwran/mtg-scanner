@@ -14,6 +14,7 @@ import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.ui.decks.DeckScreen
 import com.hawwwran.mtgscanner.ui.decks.DecksScreen
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
+import com.hawwwran.mtgscanner.ui.photo.RetakePhotoScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
 import com.hawwwran.mtgscanner.ui.settings.SettingsScreen
@@ -69,7 +70,11 @@ private fun AppNavigation() {
             )
         }
         composable("scans/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            ScanDetailScreen(id = entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+            val id = entry.arguments!!.getLong("id")
+            ScanDetailScreen(id = id, onBack = { nav.popBackStack() }, onTakePhoto = { nav.navigate("scans/$id/photo") })
+        }
+        composable("scans/{id}/photo", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            RetakePhotoScreen(id = entry.arguments!!.getLong("id"), onDone = { nav.popBackStack() })
         }
     }
 }

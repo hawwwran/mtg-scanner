@@ -153,6 +153,8 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
 
     suspend fun rename(id: Long, name: String) = decks.rename(id, name.trim())
 
+    suspend fun setInTotal(id: Long, inTotal: Boolean) = decks.setInTotal(id, inTotal)
+
     /**
      * The deck and every card in it, photos included (the user's choice: no keeping them).
      * Finishes even if the screen that asked closes meanwhile; the photos to delete are read in

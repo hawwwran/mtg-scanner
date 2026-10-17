@@ -5,15 +5,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,7 +75,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
+fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
     val context = LocalContext.current
     val container = rememberContainer()
     val repo = container.scans
@@ -118,6 +122,11 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
                 }
                 LabeledImage("Scryfall", s.imageUrl, Modifier.weight(1f)) { if (s.hasPhoto) comparing = true }
             }
+            OutlinedButton(onClick = onTakePhoto) {
+                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (s.hasPhoto) "Retake photo" else "Take photo")
+            }
             val owned = s.finish
             val options = s.finishOptions
             Details(s, owned, options)
@@ -136,11 +145,11 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit) {
                 RefreshPriceButton(s.scryfallId)
             }
             DeckButton(s)
-            // Unsorted has no parts.
+            // Unsorted has no parts. Only here can a card be made a commander.
             if (s.deckId != null) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
                     container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
-                })
+                }, boards = Board.entries)
             }
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)

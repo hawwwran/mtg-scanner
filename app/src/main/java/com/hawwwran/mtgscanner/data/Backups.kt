@@ -140,7 +140,7 @@ class Backups(
                 val deckIds = if (target is Target.IntoDeck) {
                     emptyMap()
                 } else {
-                    backup.decks.associate { it.key to deckDao.insert(DeckEntity(name = it.name, createdAt = it.createdAt)) }
+                    backup.decks.associate { it.key to deckDao.insert(DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal)) }
                 }
                 // A deck deleted while the file was picked: its cards go to Unsorted, as a scan's do.
                 val intoDeck = (target as? Target.IntoDeck)?.deckId?.takeIf { deckDao.get(it) != null }

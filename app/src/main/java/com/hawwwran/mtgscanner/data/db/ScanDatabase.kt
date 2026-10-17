@@ -16,12 +16,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.hawwwran.mtgscanner.data.PricedCopy
 import kotlinx.coroutines.flow.Flow
 
-/** A named group of scans (a deck). Deleting it deletes its scans. */
+/**
+ * A named group of scans (a deck). Deleting it deletes its scans. [inTotal]: its price counts in
+ * the sum over all decks (not a deck of printed proxies).
+ */
 @Entity(tableName = "decks")
 data class DeckEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "1") val inTotal: Boolean = true,
 )
 
 /**
@@ -69,7 +73,7 @@ data class ScanEntity(
      * before it was stored, until the backfill fills it in.
      */
     val colorIdentity: String? = null,
-    /** [com.hawwwran.mtgscanner.data.Board] name: main deck, sideboard or maybe. */
+    /** [com.hawwwran.mtgscanner.data.Board] name: commander, main deck, sideboard or maybe. */
     @ColumnInfo(defaultValue = "MAIN") val board: String = "MAIN",
 ) : PricedCopy {
     /** A card added by name has none ([photoPath] empty). */
@@ -128,14 +132,24 @@ interface ScanDao {
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
 
-    @Query("SELECT photoPath FROM scans WHERE deckId = :deckId")
-    suspend fun photosInDeck(deckId: Long): List<String>
+    @Query("DELETE FROM scans WHERE deckId IS NULL")
+    suspend fun deleteUnsorted()
+
+    /** [deckId] null = Unsorted. */
+    @Query("SELECT photoPath FROM scans WHERE deckId IS :deckId")
+    suspend fun photosInDeck(deckId: Long?): List<String>
 
     @Query("SELECT photoPath FROM scans")
     suspend fun photoPaths(): List<String>
 
-    /** Unsorted has no parts: a card moved there is main. */
-    @Query("UPDATE scans SET deckId = :deckId, board = CASE WHEN :deckId IS NULL THEN 'MAIN' ELSE board END WHERE id = :id")
+    /**
+     * Unsorted has no parts: a card moved there is main. A commander is one only in its own
+     * deck: moved to another, it is main there.
+     */
+    @Query(
+        "UPDATE scans SET deckId = :deckId, board = CASE WHEN :deckId IS NULL THEN 'MAIN' " +
+            "WHEN board = 'COMMANDER' AND deckId IS NOT :deckId THEN 'MAIN' ELSE board END WHERE id = :id",
+    )
     suspend fun moveToDeck(id: Long, deckId: Long?)
 
     @Query("UPDATE scans SET board = :board WHERE id = :id")
@@ -219,6 +233,9 @@ interface DeckDao {
     @Query("UPDATE decks SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 
+    @Query("UPDATE decks SET inTotal = :inTotal WHERE id = :id")
+    suspend fun setInTotal(id: Long, inTotal: Boolean)
+
     @Query("DELETE FROM decks WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -238,7 +255,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 5)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 6)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -276,6 +293,13 @@ abstract class ScanDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS `trash` (`scanId` INTEGER NOT NULL, `deletedAt` INTEGER NOT NULL, `deckId` INTEGER, " +
                         "`photoPath` TEXT NOT NULL, `data` TEXT NOT NULL, PRIMARY KEY(`scanId`))",
                 )
+            }
+        }
+
+        /** Decks left out of the sum over all decks; every deck so far counts. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE decks ADD COLUMN inTotal INTEGER NOT NULL DEFAULT 1")
             }
         }
 

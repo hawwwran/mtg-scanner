@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,11 +94,22 @@ fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfi
 }
 
 /**
- * ⋮ with a deck's actions: Rename and Delete when given (Unsorted has neither), then its files:
- * export, decklist (to a file or the clipboard), import cards into it. [deckId] null = Unsorted.
+ * ⋮ with a deck's actions: Rename and Delete when given (Unsorted has neither, but Empty), whether
+ * it counts in the sum over all decks ([inTotal], a deck's), then its files: export, decklist (to a
+ * file or the clipboard), import cards into it. [deckId] null = Unsorted.
  */
 @Composable
-fun DeckMenuButton(deckId: Long?, name: String, files: DeckFiles, onRename: (() -> Unit)? = null, onDelete: (() -> Unit)? = null) {
+fun DeckMenuButton(
+    deckId: Long?,
+    name: String,
+    files: DeckFiles,
+    inTotal: Boolean? = null,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    onEmpty: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val container = rememberContainer()
     var menu by remember { mutableStateOf(false) }
     val item = @Composable { label: String, action: () -> Unit ->
         DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
@@ -107,7 +119,18 @@ fun DeckMenuButton(deckId: Long?, name: String, files: DeckFiles, onRename: (() 
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             onRename?.let { item("Rename", it) }
             onDelete?.let { item("Delete", it) }
-            if (onRename != null || onDelete != null) HorizontalDivider()
+            onEmpty?.let { item("Empty", it) }
+            if (deckId != null && inTotal != null) {
+                DropdownMenuItem(
+                    text = { Text("Count in the total") },
+                    trailingIcon = { Checkbox(checked = inTotal, onCheckedChange = null) },
+                    onClick = {
+                        menu = false
+                        container.inBackground(context, "Couldn't change the deck") { container.decks.setInTotal(deckId, !inTotal) }
+                    },
+                )
+            }
+            if (onRename != null || onDelete != null || onEmpty != null || inTotal != null) HorizontalDivider()
             item("Export deck…") { files.export(deckId, name) }
             item("Export decklist…") { files.exportList(deckId, name) }
             item("Copy decklist") { files.copyList(deckId, name) }
@@ -133,20 +156,55 @@ fun RenameDeckDialog(deck: DeckEntity, onClose: () -> Unit) {
  */
 @Composable
 fun DeleteDeckDialog(deck: DeckEntity, cards: Int, onClose: () -> Unit, onDeleted: () -> Unit = {}) {
+    val container = rememberContainer()
+    CardsGoneDialog(
+        title = "Delete ${deck.name}?",
+        text = if (cards == 0) "The deck is empty." else "Its ${count(cards, "card")} are deleted with it.",
+        confirm = "Delete",
+        failure = "Couldn't delete the deck",
+        onClose = onClose,
+        onDone = onDeleted,
+    ) { container.decks.delete(deck.id) }
+}
+
+/** Emptying Unsorted deletes its cards for good, as deleting a deck does. */
+@Composable
+fun EmptyUnsortedDialog(cards: Int, onClose: () -> Unit) {
+    val container = rememberContainer()
+    CardsGoneDialog(
+        title = "Empty Unsorted?",
+        text = "Its ${count(cards, "card")} are deleted, with their photos.",
+        confirm = "Empty",
+        failure = "Couldn't empty Unsorted",
+        onClose = onClose,
+    ) { container.scans.emptyUnsorted() }
+}
+
+/** Confirms deleting cards for good, then does it in the background; [onDone] once it succeeded, if the screen is still shown. */
+@Composable
+private fun CardsGoneDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    failure: String,
+    onClose: () -> Unit,
+    onDone: () -> Unit = {},
+    delete: suspend () -> Unit,
+) {
     val context = LocalContext.current
     val container = rememberContainer()
     val scope = rememberCoroutineScope()
     val isShown = rememberIsShown()
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Delete ${deck.name}?") },
-        text = { Text(if (cards == 0) "The deck is empty." else "Its ${count(cards, "card")} are deleted with it.") },
+        title = { Text(title) },
+        text = { Text(text) },
         confirmButton = {
             TextButton(onClick = {
                 onClose()
-                val done = container.inBackground(context, "Couldn't delete the deck") { container.decks.delete(deck.id) }
-                scope.launch { if (done.await() != null && isShown()) onDeleted() }
-            }) { Text("Delete") }
+                val done = container.inBackground(context, failure) { delete() }
+                scope.launch { if (done.await() != null && isShown()) onDone() }
+            }) { Text(confirm) }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
@@ -211,16 +269,16 @@ private fun mark(label: String, current: Boolean) = if (current) "✓ $label" el
 /** "Unsorted" for scans in no deck. */
 fun deckName(deck: DeckEntity?): String = deck?.name ?: "Unsorted"
 
-/** Main / Side / Maybe: the part of a deck a card is in, or the scanner adds to. */
+/** The part of a deck a card is in, or the scanner adds to: [boards] are the parts offered (commander only on the card's screen). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BoardToggle(board: Board, onPick: (Board) -> Unit, modifier: Modifier = Modifier) {
+fun BoardToggle(board: Board, onPick: (Board) -> Unit, modifier: Modifier = Modifier, boards: List<Board> = Board.addable) {
     SingleChoiceSegmentedButtonRow(modifier) {
-        Board.entries.forEachIndexed { i, b ->
+        boards.forEachIndexed { i, b ->
             SegmentedButton(
                 selected = b == board,
                 onClick = { onPick(b) },
-                shape = SegmentedButtonDefaults.itemShape(i, Board.entries.size),
+                shape = SegmentedButtonDefaults.itemShape(i, boards.size),
                 icon = {},
                 label = { Text(b.label, maxLines = 1) },
             )

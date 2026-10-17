@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,9 +81,11 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
                     Column {
                         Text("Decks")
                         summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
-                            val unpriced = rows.sumOf { it.unpriced }
+                            // Decks of proxies are left out of the price (the user's pick), not the count.
+                            val priced = rows.filter { it.deck?.inTotal != false }
+                            val unpriced = priced.sumOf { it.unpriced }
                             Text(
-                                "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(rows.sumOf { it.price })}" +
+                                "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(priced.sumOf { it.price })}" +
                                     if (unpriced > 0) " (+$unpriced without a price)" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
@@ -171,7 +174,7 @@ private fun DeckRow(
             }
         }
         DeckPrice(summary, now, pricing)
-        DeckMenuButton(summary.deck?.id, deckName(summary.deck), files, onRename = onRename, onDelete = onDelete)
+        DeckMenuButton(summary.deck?.id, deckName(summary.deck), files, summary.deck?.inTotal, onRename = onRename, onDelete = onDelete)
     }
 }
 
@@ -205,8 +208,14 @@ private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onCli
 
 @Composable
 private fun DeckPrice(summary: DeckSummary, now: Long, pricing: Pricing) {
+    val inTotal = summary.deck?.inTotal != false
     Column(horizontalAlignment = Alignment.End) {
-        Text(pricing.format(summary.price), style = MaterialTheme.typography.titleSmall)
+        Text(
+            pricing.format(summary.price),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (inTotal) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!inTotal) Text("not in total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (summary.unpriced > 0) Text("+${summary.unpriced} without a price", style = MaterialTheme.typography.labelSmall)
         summary.oldestPricesAt?.let {
             Text(formatOldestPrice(it, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
