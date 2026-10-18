@@ -3,18 +3,23 @@ package com.hawwwran.mtgscanner.ui.decks
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -33,12 +38,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
@@ -49,16 +57,23 @@ import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import com.hawwwran.mtgscanner.ui.rememberNow
+import java.io.File
 import kotlinx.coroutines.launch
 
 /**
  * The app's first screen: the decks, with Unsorted (scans in no deck) first. [onOpenDeck] gets
  * null for Unsorted; [onScanInto] opens the scanner into a deck (null = Unsorted), [onScan] into
- * the one it scanned into last.
+ * the one it scanned into last; [onTakeCover] the camera for a deck's cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan: () -> Unit, onSettings: () -> Unit) {
+fun DecksScreen(
+    onOpenDeck: (Long?) -> Unit,
+    onScanInto: (Long?) -> Unit,
+    onScan: () -> Unit,
+    onSettings: () -> Unit,
+    onTakeCover: (Long) -> Unit,
+) {
     val context = LocalContext.current
     val container = rememberContainer()
     val summariesFlow = remember { container.decks.observeSummaries(container.pricing) }
@@ -128,6 +143,7 @@ fun DecksScreen(onOpenDeck: (Long?) -> Unit, onScanInto: (Long?) -> Unit, onScan
                         pricing,
                         files,
                         onClick = { onOpenDeck(summary.deck.id) },
+                        onTakeCover = { onTakeCover(summary.deck.id) },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
                     )
@@ -158,14 +174,17 @@ private fun DeckRow(
     pricing: Pricing,
     files: DeckFiles,
     onClick: () -> Unit,
+    onTakeCover: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val cover = summary.deck?.coverPath
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        DeckCover(cover, onTakeCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(deckName(summary.deck), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,9 +200,47 @@ private fun DeckRow(
             }
         }
         DeckPrice(summary, now, pricing)
-        DeckMenuButton(summary.deck?.id, deckName(summary.deck), files, summary.deck?.inTotal, onRename = onRename, onDelete = onDelete)
+        DeckMenuButton(
+            summary.deck?.id,
+            deckName(summary.deck),
+            files,
+            summary.deck?.inTotal,
+            onRename = onRename,
+            onDelete = onDelete,
+            hasCover = cover != null,
+            onTakeCover = onTakeCover,
+        )
     }
 }
+
+/**
+ * The deck's cover photo (the user's shot of its box), 3:4 as taken; a deck without one has an
+ * empty slot that takes it, which also keeps the names in line.
+ */
+@Composable
+private fun DeckCover(coverPath: String?, onTakeCover: () -> Unit) {
+    // The slot's own color stays behind a cover whose file can't be read.
+    val slot = Modifier.size(COVER_WIDTH, COVER_WIDTH * 4 / 3)
+        .clip(RoundedCornerShape(6.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    if (coverPath != null) {
+        AsyncImage(model = File(coverPath), contentDescription = "Cover", contentScale = ContentScale.Crop, modifier = slot)
+    } else {
+        Box(
+            slot.clickable(onClick = onTakeCover),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.AddAPhoto,
+                contentDescription = "Take cover photo",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+private val COVER_WIDTH = 42.dp
 
 /**
  * Unsorted isn't a deck (it can't be renamed or deleted), so it looks like a tray: tinted, an
@@ -199,7 +256,9 @@ private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onCli
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(Icons.Outlined.Inbox, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.width(COVER_WIDTH), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Inbox, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(deckName(null), style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic)
             Text(

@@ -134,10 +134,16 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   it is main there), Unsorted has none. A
   deck lists its parts apart, commanders first; decklists export them under Commander / Deck /
   Sideboard / Maybeboard.
-- Retake photo (`ui/photo/RetakePhotoScreen`, from the detail screen): a new photo of a scan's
+- Retake photo (`ui/photo/PhotoScreens.kt`, from the detail screen): a new photo of a scan's
   card, or a first one for a card added by name (`ScanRepository.replacePhoto`); the card crop
   follows the new file. It and the scanner share the camera (`ui/scan/BackCamera.kt`: preview,
   resolution, tap to focus, and the zoom kept for a scanning box).
+- Deck covers (`DeckCoverScreen` in the same file, from a deck's ⋮ or the empty slot on its
+  row; the camera or a gallery pick): the user's photo of the deck's box, shown at the start of
+  its row in the decks list.
+  `decks.coverPath`, saved in the scans' photo dir (`DeckRepository.setCover`), so the orphan
+  sweep keeps it, deleting the deck deletes it, and backups carry it as a `photos/` entry
+  (`BackupDeck.cover`). Starts at 1× and leaves the scanner's zoom alone.
 - Add by name (`ui/search/AddByNameDialog`): `NameSearch` over the catalog's names, thumbnails
   from Scryfall's image server by a printing id from the image database (no API request), the
   edition sheet for the printing (`CurrentPrinting`: a scan's or the picked one). Such a scan
@@ -234,8 +240,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 7 (4: deck parts, 5: the `trash`
-  table, 6: `decks.inTotal`, 7: `scans.printingLang`); Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 8 (4: deck parts, 5: the `trash`
+  table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

@@ -104,8 +104,9 @@ fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfi
 
 /**
  * ⋮ with a deck's actions: Rename and Delete when given (Unsorted has neither, but Empty), whether
- * it counts in the sum over all decks ([inTotal], a deck's), then its files: export, decklist (to a
- * file or the clipboard), import cards into it. [deckId] null = Unsorted.
+ * it counts in the sum over all decks ([inTotal], a deck's), its cover photo (taken or retaken by
+ * [onTakeCover], removed here), then its files: export, decklist (to a file or the clipboard),
+ * import cards into it. [deckId] null = Unsorted.
  */
 @Composable
 fun DeckMenuButton(
@@ -116,6 +117,8 @@ fun DeckMenuButton(
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onEmpty: (() -> Unit)? = null,
+    hasCover: Boolean = false,
+    onTakeCover: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val container = rememberContainer()
@@ -139,7 +142,13 @@ fun DeckMenuButton(
                     },
                 )
             }
-            if (onRename != null || onDelete != null || onEmpty != null || inTotal != null) HorizontalDivider()
+            onTakeCover?.let { item(if (hasCover) "Retake cover photo" else "Take cover photo", it) }
+            if (deckId != null && hasCover) {
+                item("Remove cover photo") {
+                    container.inBackground(context, "Couldn't remove the cover") { container.decks.setCover(deckId, null) }
+                }
+            }
+            if (onRename != null || onDelete != null || onEmpty != null || inTotal != null || onTakeCover != null) HorizontalDivider()
             item("Export deck…") { files.export(deckId, name) }
             item("Export decklist…") { files.exportList(deckId, name) }
             item("Copy decklist") { files.copyList(deckId, name) }

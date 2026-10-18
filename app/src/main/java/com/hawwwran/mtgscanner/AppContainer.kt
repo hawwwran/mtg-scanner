@@ -54,11 +54,11 @@ class AppContainer(app: Application) {
     val likelyCards = LikelyCards(recognizer)
 
     private val db = Room.databaseBuilder(app, ScanDatabase::class.java, "scans.db")
-        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5, ScanDatabase.MIGRATION_5_6, ScanDatabase.MIGRATION_6_7)
+        .addMigrations(ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5, ScanDatabase.MIGRATION_5_6, ScanDatabase.MIGRATION_6_7, ScanDatabase.MIGRATION_7_8)
         .build()
     private val photoDir = File(app.filesDir, "scans")
     val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)
-    val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE))
+    val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE), photoDir)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
     val rates = ExchangeRates(
         // The shared client's interceptor names it to Scryfall; the rates come from elsewhere.

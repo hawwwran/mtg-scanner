@@ -14,6 +14,7 @@ import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.ui.decks.DeckScreen
 import com.hawwwran.mtgscanner.ui.decks.DecksScreen
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
+import com.hawwwran.mtgscanner.ui.photo.DeckCoverScreen
 import com.hawwwran.mtgscanner.ui.photo.RetakePhotoScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
@@ -35,6 +36,8 @@ private fun AppNavigation() {
     val decks = rememberContainer().decks
     // Back from the scanner is the decks list, however it was reached (a deck's camera button,
     // Unsorted's, the list's own), and a deck opened from the scanner returns to it.
+    // Single top: a double tap on the cover slot opened two camera screens.
+    val openCover = { deckId: Long -> nav.navigate("decks/$deckId/cover") { launchSingleTop = true } }
     val openScanner = { deckId: Long? ->
         decks.setTarget(deckId)
         nav.navigate("scan") {
@@ -49,6 +52,7 @@ private fun AppNavigation() {
                 onScanInto = openScanner,
                 onScan = { openScanner(decks.target.value) },
                 onSettings = { nav.navigate("settings") },
+                onTakeCover = openCover,
             )
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onTrash = { nav.navigate("trash") }) }
@@ -67,7 +71,13 @@ private fun AppNavigation() {
                 onBack = { nav.popBackStack() },
                 onOpenScan = { id -> nav.navigate("scans/$id") },
                 onScanInto = { openScanner(deckId) },
+                onTakeCover = { deckId?.let(openCover) },
             )
+        }
+        composable("decks/{deckId}/cover", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
+            // Pops only itself: a second onDone (a late gallery result) mustn't pop the decks list too.
+            val onDone: () -> Unit = { nav.popBackStack("decks/{deckId}/cover", inclusive = true) }
+            DeckCoverScreen(deckId = entry.arguments!!.getLong("deckId"), onDone = onDone)
         }
         composable("scans/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             val id = entry.arguments!!.getLong("id")

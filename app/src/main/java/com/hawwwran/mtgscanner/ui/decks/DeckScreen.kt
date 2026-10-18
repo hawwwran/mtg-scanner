@@ -81,11 +81,11 @@ import kotlinx.coroutines.launch
 /**
  * The cards of one deck ([deckId] null = Unsorted, scans in no deck), one row per physical card,
  * in the order the sort bar picks. A card swiped away is deleted with an Undo offer.
- * [onScanInto] opens the scanner with this deck as the target.
+ * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, onScanInto: () -> Unit) {
+fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, onScanInto: () -> Unit, onTakeCover: () -> Unit) {
     val context = LocalContext.current
     val container = rememberContainer()
     val decks = container.decks
@@ -179,7 +179,18 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                             DeckMenuButton(null, deckName(null), files, onEmpty = { emptying = true }.takeIf { scans.isNotEmpty() })
                         } else {
                             // Once the deck is read: its name goes into file names and messages.
-                            deck?.let { d -> DeckMenuButton(d.id, d.name, files, d.inTotal, onRename = { renaming = true }, onDelete = { deleting = true }) }
+                            deck?.let { d ->
+                                DeckMenuButton(
+                                    d.id,
+                                    d.name,
+                                    files,
+                                    d.inTotal,
+                                    onRename = { renaming = true },
+                                    onDelete = { deleting = true },
+                                    hasCover = d.coverPath != null,
+                                    onTakeCover = onTakeCover,
+                                )
+                            }
                         }
                     },
                 )

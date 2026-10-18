@@ -67,7 +67,7 @@ class Backups(
             scans = cards.map { it.toBackup(it.deckId?.let { id -> keys[id]?.key }, if (it.hasPhoto) photoEntry(File(it.photoPath)) else "") },
             settings = settings,
         )
-        val files = cards.flatMap { scanFiles(it.photoPath) }.associateBy(::photoEntry)
+        val files = (cards.flatMap { scanFiles(it.photoPath) } + decks.mapNotNull { it.coverPath?.let(::File) }).associateBy(::photoEntry)
         resolver.openOutputStream(uri, "wt")?.use { writeBackup(it, backup, files) } ?: throw IOException("Can't write there")
     }
 
@@ -140,7 +140,10 @@ class Backups(
                 val deckIds = if (target is Target.IntoDeck) {
                     emptyMap()
                 } else {
-                    backup.decks.associate { it.key to deckDao.insert(DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal)) }
+                    backup.decks.associate {
+                        val cover = staged.files[it.cover]?.absolutePath
+                        it.key to deckDao.insert(DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal, coverPath = cover))
+                    }
                 }
                 // A deck deleted while the file was picked: its cards go to Unsorted, as a scan's do.
                 val intoDeck = (target as? Target.IntoDeck)?.deckId?.takeIf { deckDao.get(it) != null }
@@ -156,8 +159,9 @@ class Backups(
         } finally {
             if (imported == null) discard(staged)
         }
-        // Photos in the file no card of it names.
-        val used = backup.scans.flatMap { scan -> staged.files[scan.photo]?.let { scanFiles(it.absolutePath) }.orEmpty() }.toSet()
+        // Photos in the file no card of it names, and covers of decks not made (cards imported into a deck).
+        val covers = if (target is Target.IntoDeck) emptyList() else backup.decks.mapNotNull { staged.files[it.cover] }
+        val used = (backup.scans.flatMap { scan -> staged.files[scan.photo]?.let { scanFiles(it.absolutePath) }.orEmpty() } + covers).toSet()
         staged.files.values.filter { it !in used }.forEach { it.delete() }
         // Committed: what follows tidies up, and a failure there mustn't report the import as failed
         // (the user would import again and get every card twice).

@@ -16,8 +16,8 @@ import java.util.zip.ZipOutputStream
 /**
  * What a backup file holds: decks, every column of their scans and the photos, so a deck
  * exported, deleted and imported is as it was. A ZIP of [BACKUP_ENTRY] (this, as JSON) and
- * the photos under `photos/` (the card crops too, when made). [kind] says whether it is one
- * deck's or everything (then with the [settings]).
+ * the photos under `photos/` (the card crops too, when made, and the decks' covers). [kind]
+ * says whether it is one deck's or everything (then with the [settings]).
  */
 @Serializable
 data class Backup(
@@ -37,9 +37,12 @@ data class Backup(
     }
 }
 
-/** [key] ties scans to it within the file; ids are given anew on import. [inTotal] is missing in files from before it: counted. */
+/**
+ * [key] ties scans to it within the file; ids are given anew on import. [inTotal] is missing in
+ * files from before it: counted. [cover] is the cover photo's entry, "" for none.
+ */
 @Serializable
-data class BackupDeck(val key: Int, val name: String, val createdAt: Long, val inTotal: Boolean = true)
+data class BackupDeck(val key: Int, val name: String, val createdAt: Long, val inTotal: Boolean = true, val cover: String = "")
 
 /** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry ("" for none). */
 @Serializable
@@ -97,7 +100,9 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String) = ScanEntity(
 
 /** The decks as the file keeps them, numbered from 1. */
 fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
-    decks.mapIndexed { i, deck -> deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal) }.toMap()
+    decks.mapIndexed { i, deck ->
+        deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal, deck.coverPath?.let { photoEntry(File(it)) }.orEmpty())
+    }.toMap()
 
 /**
  * The text decklist tools take (Arena, Moxfield, Archidekt): "4 Lightning Bolt (M10) 146", one

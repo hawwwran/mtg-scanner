@@ -4,7 +4,6 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.util.Log
-import androidx.core.graphics.scale
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
@@ -29,7 +28,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 
 enum class ScanSource { CAMERA, GALLERY, SEARCH }
 
@@ -398,14 +396,14 @@ class ScanRepository(
     }
 
     /**
-     * Deletes files no scan and no Recently deleted entry points to: a photo saved for a scan whose
-     * insert then failed, or one an import staged and never used. Only old ones: a photo is saved
-     * just before its row is inserted.
+     * Deletes files no scan, Recently deleted entry or deck cover points to: a photo saved for a
+     * scan whose insert then failed, one an import staged and never used, the covers of decks a
+     * full import replaced. Only old ones: a photo is saved just before its row is inserted.
      */
     suspend fun sweepOrphanFiles() {
         val kept = try {
             // The bin's photos are kept too, for a restore.
-            (dao.photoPaths() + trash.photoPaths()).flatMap(::scanFiles).map { it.absolutePath }.toHashSet()
+            ((dao.photoPaths() + trash.photoPaths()).flatMap(::scanFiles).map { it.absolutePath } + db.decks().coverPaths()).toHashSet()
         } catch (e: SQLiteException) {
             Log.w(TAG, "Orphan sweep skipped", e)
             return
@@ -418,19 +416,7 @@ class ScanRepository(
         }
     }
 
-    private fun savePhoto(photo: Bitmap): File {
-        photoDir.mkdirs()
-        val longSide = maxOf(photo.width, photo.height)
-        val scaled = if (longSide > MAX_PHOTO_SIDE) {
-            val f = MAX_PHOTO_SIDE.toFloat() / longSide
-            photo.scale((photo.width * f).toInt(), (photo.height * f).toInt())
-        } else {
-            photo
-        }
-        val file = File(photoDir, "${UUID.randomUUID()}.jpg")
-        file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-        return file
-    }
+    private fun savePhoto(photo: Bitmap): File = saveJpeg(photo, photoDir, MAX_PHOTO_SIDE)
 
     private companion object {
         const val TAG = "ScanRepository"

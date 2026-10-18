@@ -1,6 +1,7 @@
 package com.hawwwran.mtgscanner.data
 
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import androidx.core.content.edit
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.DeckCard
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * One row of the deck list. [deck] null = Unsorted (scans in no deck). [price] sums the owned
@@ -63,8 +65,11 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
 /** Color letters in the usual WUBRG order, each once; anything else dropped. */
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
-/** [prefs] keeps the scanner's target deck, the cards' sort order and the decks list's across restarts. */
-class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences) {
+/**
+ * [prefs] keeps the scanner's target deck, the cards' sort order and the decks list's across
+ * restarts. Covers are saved in [photoDir] with the scans' photos, so backups carry them alike.
+ */
+class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences, private val photoDir: File) {
     private val decks = db.decks()
     private val scans = db.scans()
 
@@ -166,16 +171,28 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
     suspend fun setInTotal(id: Long, inTotal: Boolean) = decks.setInTotal(id, inTotal)
 
     /**
+     * The deck's cover ([photo] null removes it); the one it replaces is deleted. Nothing changes
+     * when the deck is gone meanwhile.
+     */
+    suspend fun setCover(id: Long, photo: Bitmap?) {
+        val file = photo?.let { withContext(Dispatchers.IO) { saveJpeg(it, photoDir, MAX_COVER_SIDE) } }
+        val old = db.withTransaction { decks.get(id)?.also { decks.setCover(id, file?.absolutePath) } }
+        withContext(Dispatchers.IO) {
+            if (old == null) file?.delete() else old.coverPath?.let { File(it).delete() }
+        }
+    }
+
+    /**
      * The deck and every card in it, photos included (the user's choice: no keeping them).
      * Finishes even if the screen that asked closes meanwhile; the photos to delete are read in
      * the same transaction as the delete, so a card moved out meanwhile keeps its photo.
      */
     suspend fun delete(id: Long) = withContext(NonCancellable) {
-        val photos = db.withTransaction {
-            scans.photosInDeck(id).also { decks.delete(id) } // cascades to the scans
+        val (photos, cover) = db.withTransaction {
+            (scans.photosInDeck(id) to decks.get(id)?.coverPath).also { decks.delete(id) } // cascades to the scans
         }
         clearTargetIf(id)
-        withContext(Dispatchers.IO) { photos.flatMap(::scanFiles).forEach { it.delete() } }
+        withContext(Dispatchers.IO) { (photos.flatMap(::scanFiles) + listOfNotNull(cover?.let(::File))).forEach { it.delete() } }
     }
 
     private companion object {
@@ -187,6 +204,9 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         const val BOARD_KEY = "target_board"
     }
 }
+
+/** A cover's long side: seen as a thumbnail; a scan's photo is bigger for OCR's sake. */
+const val MAX_COVER_SIDE = 1200
 
 /** A deck ([deckId] null = Unsorted) and its part. */
 data class Destination(val deckId: Long?, val board: Board)

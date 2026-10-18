@@ -18,7 +18,8 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * A named group of scans (a deck). Deleting it deletes its scans. [inTotal]: its price counts in
- * the sum over all decks (not a deck of printed proxies).
+ * the sum over all decks (not a deck of printed proxies). [coverPath]: the user's photo of the
+ * deck (its box), next to the scans' photos; null for none.
  */
 @Entity(tableName = "decks")
 data class DeckEntity(
@@ -26,6 +27,7 @@ data class DeckEntity(
     val name: String,
     val createdAt: Long,
     @ColumnInfo(defaultValue = "1") val inTotal: Boolean = true,
+    val coverPath: String? = null,
 )
 
 /**
@@ -242,6 +244,12 @@ interface DeckDao {
     @Query("UPDATE decks SET inTotal = :inTotal WHERE id = :id")
     suspend fun setInTotal(id: Long, inTotal: Boolean)
 
+    @Query("UPDATE decks SET coverPath = :coverPath WHERE id = :id")
+    suspend fun setCover(id: Long, coverPath: String?)
+
+    @Query("SELECT coverPath FROM decks WHERE coverPath IS NOT NULL")
+    suspend fun coverPaths(): List<String>
+
     @Query("DELETE FROM decks WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -261,7 +269,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 7)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 8)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -314,6 +322,13 @@ abstract class ScanDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE scans ADD COLUMN printingLang TEXT NOT NULL DEFAULT 'en'")
                 db.execSQL("UPDATE scans SET printingLang = lang")
+            }
+        }
+
+        /** Deck covers; no deck has one yet. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE decks ADD COLUMN coverPath TEXT")
             }
         }
 

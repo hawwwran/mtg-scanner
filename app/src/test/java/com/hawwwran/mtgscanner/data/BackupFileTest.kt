@@ -68,6 +68,24 @@ class BackupFileTest {
     }
 
     @Test
+    fun `a deck's cover travels as a photo entry, a deck from an older file has none`() {
+        val cover = temp.newFile("box.jpg").apply { writeBytes(byteArrayOf(7, 8)) }
+        val decks = backupDecks(
+            listOf(DeckEntity(id = 7, name = "Goblins", createdAt = 5, coverPath = cover.path), DeckEntity(id = 8, name = "Bare", createdAt = 6)),
+        )
+        assertEquals("photos/box.jpg", decks.getValue(7).cover)
+        assertEquals("", decks.getValue(8).cover)
+        val backup = Backup(kind = Backup.Kind.ALL, exportedAt = 9, decks = decks.values.toList(), scans = emptyList())
+        val zip = ByteArrayOutputStream().also { writeBackup(it, backup, mapOf(photoEntry(cover) to cover)) }
+        val staged = HashMap<String, File>()
+        val into = temp.newFolder("staged")
+        assertEquals(backup, readBackup(ByteArrayInputStream(zip.toByteArray()), { File(into, it.substringAfter('/')) }, staged))
+        assertTrue(staged.getValue("photos/box.jpg").readBytes().contentEquals(byteArrayOf(7, 8)))
+        val old = """{"key":1,"name":"Green","createdAt":5}"""
+        assertEquals("", kotlinx.serialization.json.Json.decodeFromString(BackupDeck.serializer(), old).cover)
+    }
+
+    @Test
     fun `a file from before the price language keeps the card's own`() {
         // Until then a scan held the printing in the card's language (Japanese-only basics among them).
         val japanese = scan.copy(lang = "ja", printingLang = "ja").toBackup(deck = null, photo = "").copy(printingLang = null)

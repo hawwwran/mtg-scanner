@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-17
+Last updated: 2026-10-18
 
 ## Done
 
@@ -194,6 +194,17 @@ Last updated: 2026-10-17
   its printing and whether the user deleted it), and the next start within 30 min takes it as
   the card in view; the card leaving clears it. Checked live (restarts with a card under the
   box, no add; a trashed one stays out after a restart).
+- Deck covers (user, 2026-10-18: a photo of the deck's box on the left in the decks list). A
+  deck's ⋮ (in the list and on its screen) has "Take cover photo" / "Retake cover photo" and
+  "Remove cover photo"; a deck without one shows an empty slot with a camera icon that opens
+  the same camera screen (shared with "Retake photo"; starts at 1×, the scanner's zoom is left
+  alone). Its gallery button (user, same day) takes a picture from the photo picker instead. The
+  cover is kept as taken (long side 1200 px); the row shows 3:4, so a camera cover shows whole,
+  as previewed, and a gallery picture of another shape is cut to its middle. DB v8 (`decks.coverPath`), rehearsed on a copy of the phone's DB (table
+  as Room expects, 1512 scans and 20 decks kept); deck and full backups carry the cover. On the
+  phone: migrated after a backup (`temp/db-backup-v7-1018`); a test deck took a cover from the
+  menu, from the slot and from the gallery (vivo's picker wants "Hotovo" after the tap), lost it
+  with Remove, and its file went with the deck.
 
 ## Next
 
