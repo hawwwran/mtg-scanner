@@ -205,6 +205,8 @@ Last updated: 2026-10-18
   phone: migrated after a backup (`temp/db-backup-v7-1018`); a test deck took a cover from the
   menu, from the slot and from the gallery (vivo's picker wants "Hotovo" after the tap), lost it
   with Remove, and its file went with the deck.
+  Tapping a cover (user, same day) shows it big under the deck's name with "Open deck" / "Open
+  binder" and a camera button that retakes it; Back or a tap outside closes it. Checked on the phone on the user's Angels cover.
 - Binders (user, 2026-10-18; `docs/plans/binders.md`): decks and binders apart. The decks list's
   title is "Decks ▾" / "Binders ▾" (remembered); each list has Unsorted on top, its own "All:"
   total, sort and New deck / New binder. A binder is a plain list of cards: no Main / Side /

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,22 +24,27 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,12 +55,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
+import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.sortDecks
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
@@ -100,6 +108,7 @@ fun DecksScreen(
     var renaming by remember { mutableStateOf<DeckSummary?>(null) }
     var deleting by remember { mutableStateOf<DeckSummary?>(null) }
     var changingKind by remember { mutableStateOf<DeckSummary?>(null) }
+    var viewingCover by rememberSaveable { mutableStateOf<Long?>(null) }
 
     Scaffold(
         topBar = {
@@ -155,6 +164,7 @@ fun DecksScreen(
                         files,
                         onClick = { onOpenDeck(summary.deck.id) },
                         onTakeCover = { onTakeCover(summary.deck.id) },
+                        onViewCover = { viewingCover = summary.deck.id },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
                         onChangeKind = { changingKind = summary },
@@ -192,6 +202,52 @@ fun DecksScreen(
         val deck = summary.deck ?: return@let
         ChangeKindDialog(deck, onClose = { changingKind = null })
     }
+    // Looked up in the list: a cover removed, a deck deleted or moved to the other list meanwhile
+    // closes it for good (it came back when the deck did).
+    val viewed = viewingCover?.let { id -> summaries?.firstOrNull { it.deck?.id == id }?.deck }
+    val cover = viewed?.coverPath
+    LaunchedEffect(viewingCover, summaries, cover) {
+        if (viewingCover != null && summaries != null && cover == null) viewingCover = null
+    }
+    if (viewed != null && cover != null) {
+        CoverDialog(
+            viewed,
+            cover,
+            onOpen = { viewingCover = null; onOpenDeck(viewed.id) },
+            onRetake = { viewingCover = null; onTakeCover(viewed.id) },
+            onDismiss = { viewingCover = null },
+        )
+    }
+}
+
+@Composable
+private fun CoverDialog(deck: DeckEntity, cover: String, onOpen: () -> Unit, onRetake: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(
+                Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(deck.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The camera's 3:4 reserved before the picture loads: a dialog growing under the
+                // finger moved its buttons, and a double tap's second tap fell outside and closed it.
+                AsyncImage(
+                    model = File(cover),
+                    contentDescription = "Cover of ${deck.name}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth()
+                        .aspectRatio(3f / 4f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FilledTonalIconButton(onClick = onRetake) { Icon(Icons.Default.CameraAlt, contentDescription = "Retake cover photo") }
+                    Button(onClick = onOpen) { Text("Open ${deck.deckKind.noun}") }
+                }
+            }
+        }
+    }
 }
 
 /** The title: the list shown, "Decks ▾" or "Binders ▾"; its menu shows the other. */
@@ -227,6 +283,7 @@ private fun DeckRow(
     files: DeckFiles,
     onClick: () -> Unit,
     onTakeCover: () -> Unit,
+    onViewCover: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onChangeKind: () -> Unit,
@@ -237,7 +294,7 @@ private fun DeckRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        DeckCover(cover, onTakeCover)
+        DeckCover(cover, onTakeCover, onViewCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(deckName(summary.deck), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,17 +326,22 @@ private fun DeckRow(
 }
 
 /**
- * The deck's cover photo (the user's shot of its box), 3:4 as taken; a deck without one has an
- * empty slot that takes it, which also keeps the names in line.
+ * The deck's cover photo (the user's shot of its box), 3:4 as taken; a tap shows it big. A deck
+ * without one has an empty slot that takes it, which also keeps the names in line.
  */
 @Composable
-private fun DeckCover(coverPath: String?, onTakeCover: () -> Unit) {
+private fun DeckCover(coverPath: String?, onTakeCover: () -> Unit, onViewCover: () -> Unit) {
     // The slot's own color stays behind a cover whose file can't be read.
     val slot = Modifier.size(COVER_WIDTH, COVER_WIDTH * 4 / 3)
         .clip(RoundedCornerShape(6.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
     if (coverPath != null) {
-        AsyncImage(model = File(coverPath), contentDescription = "Cover", contentScale = ContentScale.Crop, modifier = slot)
+        AsyncImage(
+            model = File(coverPath),
+            contentDescription = "Cover",
+            contentScale = ContentScale.Crop,
+            modifier = slot.clickable(onClickLabel = "View cover", onClick = onViewCover),
+        )
     } else {
         Box(
             slot.clickable(onClick = onTakeCover),
