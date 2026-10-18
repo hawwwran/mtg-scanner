@@ -253,6 +253,20 @@ class ScryfallClient(private val http: OkHttpClient) {
     }
 
     /**
+     * Paper printings of one card in [sets], oldest first: a few, so complete where [printings]
+     * is cut off (basic lands).
+     */
+    suspend fun printingsIn(oracleId: String, sets: List<String>): Printings {
+        val key = "$oracleId@${sets.joinToString(",")}"
+        printingsCache[key]?.let { return it }
+        val inSets = sets.joinToString(" or ", "(", ")") { "set:$it" }
+        val (cards, end) = search("oracleid:$oracleId $inSets game:paper", "prints", MAX_PAGES, ScryfallCard.serializer())
+        val printings = Printings(cards, complete = end == SearchEnd.COMPLETE)
+        if (end != SearchEnd.BROKEN) printingsCache[key] = printings
+        return printings
+    }
+
+    /**
      * The newest paper printings, for cards with more than [printings] lists (basic lands):
      * those are the likeliest in hand. Up to [MAX_PAGES] pages, newest first.
      */

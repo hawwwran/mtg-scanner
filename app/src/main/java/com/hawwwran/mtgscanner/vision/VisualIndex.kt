@@ -170,6 +170,10 @@ class VisualIndex internal constructor(
     fun tiesIn(hit: VisualHit, set: String): List<String> =
         entries(hit.name, set)?.map { ids[it] }?.filter { it in hit.ties }?.distinct().orEmpty()
 
+    /** The sets of one card name's [printings] (Scryfall ids). */
+    fun setsOf(name: String, printings: Collection<String>): List<String> =
+        entries(name, null)?.filter { ids[it] in printings }?.map { sets[it] }?.distinct().orEmpty()
+
     /** [hit] with its near-tied printings of the same card (in [set]) listed. */
     fun withTies(hit: VisualHit, query: CardHashes, set: String? = null): VisualHit {
         val subset = entries(hit.name, set) ?: return hit

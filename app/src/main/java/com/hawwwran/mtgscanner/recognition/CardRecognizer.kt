@@ -73,7 +73,10 @@ enum class Method(val printingRank: Int = 0, val byPicture: Boolean = false, val
     /** Title + set code (number unreadable): right set, printing chosen by Scryfall. */
     SET_AND_NAME,
 
-    /** The number read found no card, or a different one; title + set decided instead. */
+    /**
+     * The number read found no card, or a different one; title + set decided instead, with the
+     * printing whose number is one character off when only one is.
+     */
     TITLE_OVER_NUMBER,
 
     /** Title + the number printed after the copyright (frames without a set line): exact printing. */
@@ -346,8 +349,9 @@ class CardRecognizer(
      * Evidence, not the answer: the card stays the one text and picture found. The strip is read
      * against that card's printings ([ZoomedLine]), only in the set the frames read if they read
      * one; a printing it pins must pass the small print's veto (PrintingChooser.contradicted), and
-     * its star counts for that printing. Without the complete printings list (offline, rate
-     * limited, cut off) the strip can only confirm the card's own printing, by its exact number.
+     * its star counts for that printing. Without a complete list of the candidates (offline, rate
+     * limited, a basic land's printings in no set read) the strip can only confirm the card's own
+     * printing, by its exact number.
      */
     private suspend fun Resolution.Found.refinedBy(lines: List<OcrLine>, reading: FrameReading, hints: PrintedDetails?): Resolution {
         val noted = copy(zoomText = lines.joinToString("\n") { it.text })
@@ -355,10 +359,9 @@ class CardRecognizer(
             Log.d(TAG, "Bottom line zoom: no set line")
             return noted
         }
-        val complete = fetchPrintings(card)?.takeIf { it.complete }?.cards
-        val printings = complete ?: listOf(card)
-        val frameSet = reading.collector?.setCode
-        val candidates = if (frameSet == null) printings else printings.filter { it.set == frameSet || it.set == "t$frameSet" }
+        val frameSets = reading.collector?.setCode?.let { listOf(it, "t$it") }
+        val complete = if (frameSets == null) fetchPrintings(card)?.takeIf { it.complete }?.cards else printingsIn(card, frameSets)
+        val candidates = complete ?: listOf(card).filter { frameSets == null || it.set in frameSets }
         val read = ZoomedLine.read(lines, candidates, maxOff = if (complete == null) 0 else 1)
         val pinned = read?.printing?.takeUnless { PrintingChooser.contradicted(it, candidates, reading.details.orElse(hints)) }
         Log.d(TAG, "Bottom line zoom: ${read?.set?.uppercase() ?: "no set line of ${card.name}"} ${pinned?.collectorNumber ?: "(no printing)"}${if (read?.star == true) " ★" else ""}")
@@ -420,6 +423,7 @@ class CardRecognizer(
             }
             if (collector != null) {
                 // Reaching here with a number means it found no card.
+                if (number != null) nearNumber(ocrName.name, collector, number)?.let { return it }
                 val method = if (number != null) Method.TITLE_OVER_NUMBER else Method.SET_AND_NAME
                 titleInSet(ocrName.name, collector.setCode, method, details, pictures)?.let { return it }
             }
@@ -461,6 +465,20 @@ class CardRecognizer(
             ?: printings.singleOrNull(nearSet)
             ?: return null
         Log.d(TAG, "${collector.key} read as ${card.set}/${card.collectorNumber}, the title's printing nearest to it")
+        return Resolution.Found(card, Method.TITLE_OVER_NUMBER, nameAgrees = true)
+    }
+
+    /**
+     * The title's printing in the set read whose number is nearest the number read, which found
+     * no card: OCR read LTR Forest's "L 0280" as "L9280", and the set's default Forest, a
+     * foil-only surge foil with the same picture, took its place. Only a printing uniquely
+     * closest ([ZoomedLine.closest]); a number further off is left to the title and picture.
+     */
+    private suspend fun nearNumber(title: String, collector: CollectorInfo, number: String): Resolution.Found? {
+        val inSet = scryfall.cardByName(title, collector.setCode) ?: return null
+        val printings = printingsIn(inSet, listOf(collector.setCode, collector.scryfallSet).distinct()) ?: return null
+        val card = ZoomedLine.closest(number, printings, maxOff = 1) ?: return null
+        Log.d(TAG, "${collector.key} read as ${card.set}/${card.collectorNumber}, the nearest number of the title's in the set")
         return Resolution.Found(card, Method.TITLE_OVER_NUMBER, nameAgrees = true)
     }
 
@@ -653,7 +671,12 @@ class CardRecognizer(
             // Same-art reprints tie on the picture; the printed small print and the usual
             // preferences (regular set over promo, oldest first) choose among them.
             val all = if (printings != null) printings.await() else fetchPrintings(card)
-            val candidates = all?.cards.orEmpty().filter { it.id in tied }
+            var candidates = all?.cards.orEmpty().filter { it.id in tied }
+            // A basic land's list is cut off before its recent sets: LTR's Forest 280 was missing,
+            // and the hit, its surge foil 721, stood.
+            if (candidates.size < tied.size) {
+                printingsIn(card, index.setsOf(card.name, tied))?.let { inSets -> candidates = inSets.filter { it.id in tied } }
+            }
             // Unreadable or misread small print: still the usual preference.
             val chosen = PrintingChooser.choose(candidates, details) ?: candidates.preferredPrinting()
             ImageChoice(chosen ?: card, tied)
@@ -680,6 +703,24 @@ class CardRecognizer(
         } catch (e: Exception) {
             // Deliberately wide, like imageMatch: the list only refines an answer already found.
             Log.w(TAG, "Printings of ${card.name} unavailable", e)
+            null
+        }
+    }
+
+    /**
+     * [card]'s printings in [sets], all of them: from its whole list when that is complete, else
+     * a search of those sets alone (a basic land's list is cut off). Null when unavailable.
+     */
+    private suspend fun printingsIn(card: ScryfallCard, sets: List<String>): List<ScryfallCard>? {
+        fetchPrintings(card)?.takeIf { it.complete }?.let { all -> return all.cards.filter { it.set in sets } }
+        val oracleId = card.oracleId ?: return null
+        return try {
+            scryfall.printingsIn(oracleId, sets).takeIf { it.complete }?.cards
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Deliberately wide, like fetchPrintings.
+            Log.w(TAG, "Printings of ${card.name} in $sets unavailable", e)
             null
         }
     }

@@ -31,12 +31,19 @@ object ZoomedLine {
         val sets = printings.map { it.set }.distinct()
         val (setOcr, line) = lines.flatMap { ocr -> sets.mapNotNull { set -> setLine(ocr.text, set)?.let { ocr to it } } }
             .minByOrNull { it.second.cost } ?: return null
-        val printing = numberFor(setOcr, lines)?.let { n ->
-            val scored = printings.filter { it.set == line.set }.map { it to numberDistance(n, it.collectorNumber) }
-            val best = scored.minOfOrNull { it.second } ?: return@let null
-            scored.filter { it.second == best }.singleOrNull()?.takeIf { best <= maxOff }?.first
-        }
+        val printing = numberFor(setOcr, lines)?.let { n -> closest(n, printings.filter { it.set == line.set }, maxOff) }
         return Read(line.set, printing, line.separator.any { it in STAR_GLYPHS }, CollectorLineParser.PRINTED_LANGUAGES.getValue(line.language))
+    }
+
+    /**
+     * The one of [printings] whose number is closest to [read], at most [maxOff] characters off
+     * after the look-alikes; null when two are as close. Whole frames misread the padding zero
+     * too ("L 0280" as "L9280", LTR's Forest, 2026-10-18).
+     */
+    fun closest(read: String, printings: List<ScryfallCard>, maxOff: Int): ScryfallCard? {
+        val scored = printings.map { it to numberDistance(read, it.collectorNumber) }
+        val best = scored.minOfOrNull { it.second } ?: return null
+        return scored.filter { it.second == best }.singleOrNull()?.takeIf { best <= maxOff }?.first
     }
 
     /**

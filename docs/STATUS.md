@@ -232,6 +232,17 @@ Last updated: 2026-10-18
   Checked on the phone with a test binder: the card's stepper to 3 ("4,86 Kč each · 14,59 Kč for
   3"), the row "3× Llanowar Elves" and "3 cards", the scanner's ×3, its menu down to 2, the
   badge. Test binder deleted, the scanner's target set back to Angels (Side).
+- LTR Forest stuck on foil (user, 2026-10-18: "can't be set as non-foil"). The scan was LTR 721,
+  the foil-only surge foil with 280's picture: OCR read "L 0280" as "L9280", no such card, so
+  title + set took Scryfall's default Forest in LTR (721), and neither the picture tie nor the
+  bottom line zoom could correct it, because a basic land's printings list stops at 4 pages,
+  before 2023. Now a number naming no card in the set goes to the title's printing there with the
+  one nearest number (`nearNumber`, `ZoomedLine.closest`), and the zoom and picture ties use the
+  set's own printings when the list is cut off (`ScryfallClient.printingsIn`). Photo test: 72
+  pass, the new Forest photos included, but for the blurry stored frame (no text, picture alone:
+  721; the picture tie fix came after, not re-run on it yet). The user rescanned both copies: 280
+  non-foil by picture, 280 foil by zoom.
+  Open: the LTR 281 pair (#2263/#2264) has the star on the wrong row (non-foil photo marked foil).
 
 ## Next
 

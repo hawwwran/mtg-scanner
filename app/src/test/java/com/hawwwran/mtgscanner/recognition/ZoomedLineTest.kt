@@ -93,6 +93,17 @@ class ZoomedLineTest {
     }
 
     @Test
+    fun `a whole frame's number with its padding zero read as nine`() {
+        // LTR's Forests; 721 and 722 are surge foils with the pictures of 280 and 281.
+        val forests = listOf("270", "271", "280", "281", "721", "722").map { card("ltr", it) }
+        assertEquals("280", ZoomedLine.closest("9280", forests, maxOff = 1)?.collectorNumber)
+        assertEquals("721", ZoomedLine.closest("9721", forests, maxOff = 1)?.collectorNumber)
+        // One off from 280 and from 281 alike.
+        assertNull(ZoomedLine.closest("9283", forests, maxOff = 1))
+        assertNull(ZoomedLine.closest("9350", forests, maxOff = 1))
+    }
+
+    @Test
     fun `no set line, or a number two printings fit, pins nothing`() {
         assertNull(ZoomedLine.read(lines("Illus. Tom Kyffin", "1996 Wizards of the Coast"), elrond))
         // A rules line starting with a set's code isn't its set line.

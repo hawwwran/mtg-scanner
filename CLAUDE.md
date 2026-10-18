@@ -181,7 +181,12 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 
 - The collector line is the primary signal; it identifies the exact printing without the
   title. Set code and language are matched case-sensitively (OCR keeps that line in capitals;
-  rules text is mixed case).
+  rules text is mixed case). A number naming no card in the set read goes to the title's
+  printing there with the one nearest number, a character off at most after look-alikes
+  (`nearNumber`): OCR read LTR Forest's "L 0280" as "L9280", and the set's default Forest, the
+  foil-only surge foil 721 with the same picture, took its place. A basic land's printings list
+  is cut off (4 pages), so the bottom line zoom and picture ties use the set's own
+  (`ScryfallClient.printingsIn`).
 - Title matching dismisses a single-word line with text (2+ letters/digits) right above it or
   right before or after it on the same row: OCR can split off a lone word of running text that
   is a card name ("who" is a face of "Who // What // When // Where // Why"; "When" off the
