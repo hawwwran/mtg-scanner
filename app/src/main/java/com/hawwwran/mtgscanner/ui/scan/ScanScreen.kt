@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.ui.compare.ChooseCardDialog
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
@@ -140,6 +141,8 @@ fun ScanScreen(
     }
     // Adds so far, for the check blink.
     var matched by remember { mutableIntStateOf(0) }
+    val target by container.decks.target.collectAsStateWithLifecycle()
+    val intoBinder = rememberDeck(target)?.deckKind == DeckKind.BINDER
     val unidentifiedToken = state.unidentified?.token
     LaunchedEffect(unidentifiedToken) { if (choosing != unidentifiedToken) choosing = null }
 
@@ -204,6 +207,12 @@ fun ScanScreen(
                         // Per scan: each page of the history has its own menu.
                         onLanguageMenu = { vm.holdScanning("language ${scan.id}", it) },
                         onDelete = { vm.deleteScan(scan.id) },
+                        // Also outside a binder for a scan that has several (moved out of one).
+                        showCopies = intoBinder || scan.copies > 1,
+                        onCopies = { delta ->
+                            container.inBackground(context, "Couldn't change the copies") { container.scans.addCopies(scan.id, delta) }
+                        },
+                        onCopiesMenu = { vm.holdScanning("copies ${scan.id}", it) },
                     )
                 }
             }
@@ -240,7 +249,7 @@ fun ScanScreen(
             onDismiss = { comparing = null },
         )
     }
-    if (addingByName) AddByNameDialog(container.decks.target.collectAsStateWithLifecycle().value, onDismiss = { addingByName = false })
+    if (addingByName) AddByNameDialog(target, onDismiss = { addingByName = false })
     val unidentified = state.unidentified
     if (unidentified != null && choosing == unidentified.token) {
         ChooseCardDialog(

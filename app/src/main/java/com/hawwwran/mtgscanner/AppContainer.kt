@@ -57,6 +57,7 @@ class AppContainer(app: Application) {
         .addMigrations(
             ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5,
             ScanDatabase.MIGRATION_5_6, ScanDatabase.MIGRATION_6_7, ScanDatabase.MIGRATION_7_8, ScanDatabase.MIGRATION_8_9,
+            ScanDatabase.MIGRATION_9_10,
         )
         .build()
     private val photoDir = File(app.filesDir, "scans")

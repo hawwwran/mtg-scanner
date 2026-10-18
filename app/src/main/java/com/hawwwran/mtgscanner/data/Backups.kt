@@ -39,7 +39,7 @@ class Backups(
         val deck = deckId?.let { deckDao.get(it) ?: throw IOException("The deck is gone") }
         val cards = scanDao.observeInDeck(deckId).first()
         write(uri, Backup.Kind.DECK, listOfNotNull(deck), cards, settings = null)
-        cards.size
+        cards.sumOf { it.copies }
     }
 
     /** Every deck and card, with the settings; returns how many cards. */
@@ -48,7 +48,7 @@ class Backups(
         val sort = decks.sort.value
         val kept = BackupSettings(settings.money.value.code, settings.beep.value, settings.vibrate.value, sort.key.name, sort.ascending)
         write(uri, Backup.Kind.ALL, all, cards, kept)
-        cards.size
+        cards.sumOf { it.copies }
     }
 
     suspend fun decklist(deckId: Long?): String = decklist(scanDao.observeInDeck(deckId).first())
@@ -156,7 +156,7 @@ class Backups(
                     val photo = if (scan.photo.isEmpty()) "" else (staged.files[scan.photo] ?: File(photoDir, "${UUID.randomUUID()}.jpg")).absolutePath
                     scanDao.insert(scan.toEntity(deck?.id, photo, deck?.hasParts == true))
                 }
-                Imported(if (target is Target.IntoDeck) emptyList() else backup.decks.map { it.name }, backup.scans.size)
+                Imported(if (target is Target.IntoDeck) emptyList() else backup.decks.map { it.name }, backup.cards)
             }
         } finally {
             if (imported == null) discard(staged)

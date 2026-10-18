@@ -20,9 +20,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * One row of the deck list. [deck] null = Unsorted (scans in no deck). [price] sums the owned
- * finishes' prices in the chosen currency; [unpriced] cards have none. [colors] is the union of
- * the cards' color identities in WUBRG order; [colorless] when every card is known colorless.
+ * One row of the deck list. [deck] null = Unsorted (scans in no deck). [cards] counts each scan's
+ * copies. [price] sums the owned finishes' prices in the chosen currency; [unpriced] cards have
+ * none. [colors] is the union of the cards' color identities in WUBRG order; [colorless] when
+ * every card is known colorless.
  */
 data class DeckSummary(
     val deck: DeckEntity?,
@@ -51,13 +52,13 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
     val totals = PriceTotals(scans, price)
     return DeckSummary(
         deck = deck,
-        cards = scans.size,
+        cards = totals.cards,
         price = totals.total,
         unpriced = totals.unpriced,
         colors = wubrg(scans.flatMap { s -> s.colorIdentity.orEmpty().map { it.toString() } }),
         colorless = scans.isNotEmpty() && scans.all { it.colorIdentity == "" },
-        side = scans.count { it.board == Board.SIDE.name },
-        maybe = scans.count { it.board == Board.MAYBE.name },
+        side = scans.filter { it.board == Board.SIDE.name }.sumOf { it.copies },
+        maybe = scans.filter { it.board == Board.MAYBE.name }.sumOf { it.copies },
         oldestPricesAt = totals.oldestPricesAt,
     )
 }

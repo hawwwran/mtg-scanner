@@ -26,7 +26,7 @@ class BackupFileTest {
         lang = "en", rarity = "common", imageUrl = "https://cards.scryfall.io/normal/front/x.jpg", priceEur = 0.16,
         priceEurFoil = 0.5, priceUsd = 0.2, priceUsdFoil = null, priceUsdEtched = null, pricesAt = 1_700_000_100_000,
         method = "ZOOMED_LINE", nameAgrees = true, finishes = "nonfoil,foil", starLines = "hou/189", finishByHand = "FOIL",
-        deckId = 7, colorIdentity = "", board = "SIDE",
+        deckId = 7, colorIdentity = "", board = "SIDE", copies = 3,
     )
 
     @Test
@@ -39,23 +39,39 @@ class BackupFileTest {
 
     @Test
     fun `the decklist counts copies per printing, by name`() {
-        val bolt = scan.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146")
-        val text = decklist(listOf(scan, bolt, scan, scan.copy(setCode = "ddu", collectorNumber = "31"), bolt).map { it.copy(board = "MAIN") })
+        val forest = scan.copy(copies = 1)
+        val bolt = forest.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146")
+        val text = decklist(listOf(forest, bolt, forest, forest.copy(setCode = "ddu", collectorNumber = "31"), bolt).map { it.copy(board = "MAIN") })
         assertEquals("2 Forest (HOU) 189\n1 Forest (DDU) 31\n2 Lightning Bolt (M10) 146", text)
     }
 
     @Test
+    fun `a scan of several copies counts as that many, in the list and the file`() {
+        val text = decklist(listOf(scan, scan.copy(copies = 1)).map { it.copy(board = "MAIN") })
+        assertEquals("4 Forest (HOU) 189", text)
+        val scans = listOf(scan.toBackup(null, ""), scan.copy(copies = 1).toBackup(null, ""))
+        val backup = Backup(kind = Backup.Kind.DECK, exportedAt = 9, decks = emptyList(), scans = scans)
+        assertEquals(4, backup.cards)
+        // A count the app never stores is brought into range, and the file's count says so too.
+        val damaged = scan.toBackup(null, "").copy(copies = 0)
+        assertEquals(1, damaged.toEntity(deckId = null, photoPath = "").copies)
+        assertEquals(1 + MAX_COPIES, backup.copy(scans = listOf(damaged, damaged.copy(copies = 500))).cards)
+    }
+
+    @Test
     fun `a deck with a sideboard lists its parts under their headings`() {
-        val bolt = scan.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146", board = "MAIN")
-        val text = decklist(listOf(bolt, bolt, scan, scan.copy(board = "MAYBE")))
+        val forest = scan.copy(copies = 1)
+        val bolt = forest.copy(name = "Lightning Bolt", setCode = "m10", collectorNumber = "146", board = "MAIN")
+        val text = decklist(listOf(bolt, bolt, forest, forest.copy(board = "MAYBE")))
         assertEquals("Deck\n2 Lightning Bolt (M10) 146\n\nSideboard\n1 Forest (HOU) 189\n\nMaybeboard\n1 Forest (HOU) 189", text)
     }
 
     @Test
     fun `commanders come first, under their own heading`() {
-        val atraxa = scan.copy(name = "Atraxa, Praetors' Voice", setCode = "c16", collectorNumber = "28", board = "COMMANDER")
-        val tymna = scan.copy(name = "Tymna the Weaver", setCode = "c16", collectorNumber = "48", board = "COMMANDER")
-        val text = decklist(listOf(scan.copy(board = "MAIN"), tymna, atraxa))
+        val forest = scan.copy(copies = 1)
+        val atraxa = forest.copy(name = "Atraxa, Praetors' Voice", setCode = "c16", collectorNumber = "28", board = "COMMANDER")
+        val tymna = forest.copy(name = "Tymna the Weaver", setCode = "c16", collectorNumber = "48", board = "COMMANDER")
+        val text = decklist(listOf(forest.copy(board = "MAIN"), tymna, atraxa))
         assertEquals("Commander\n1 Atraxa, Praetors' Voice (C16) 28\n1 Tymna the Weaver (C16) 48\n\nDeck\n1 Forest (HOU) 189", text)
     }
 
@@ -110,12 +126,14 @@ class BackupFileTest {
     }
 
     @Test
-    fun `a file from before deck parts reads as main`() {
+    fun `a file from before deck parts and copies reads as main, one card`() {
         val old = """{"deck":null,"photo":"photos/a.jpg","createdAt":1,"source":"CAMERA","ocrText":"","scryfallId":"x","name":"Forest",""" +
             """"setCode":"hou","setName":"H","collectorNumber":"189","lang":"en","rarity":"common","imageUrl":null,"priceEur":null,""" +
             """"priceEurFoil":null,"priceUsd":null,"priceUsdFoil":null,"priceUsdEtched":null,"pricesAt":0,"method":"IMAGE",""" +
             """"nameAgrees":null,"finishes":"","starLines":"","finishByHand":null,"colorIdentity":null}"""
-        assertEquals("MAIN", kotlinx.serialization.json.Json.decodeFromString(BackupScan.serializer(), old).board)
+        val read = kotlinx.serialization.json.Json.decodeFromString(BackupScan.serializer(), old)
+        assertEquals("MAIN", read.board)
+        assertEquals(1, read.copies)
     }
 
     @Test

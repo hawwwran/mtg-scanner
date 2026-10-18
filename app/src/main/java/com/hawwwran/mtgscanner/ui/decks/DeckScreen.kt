@@ -73,6 +73,7 @@ import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
 import com.hawwwran.mtgscanner.ui.search.AddByNameDialog
+import com.hawwwran.mtgscanner.ui.withCopies
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.flow.flowOf
@@ -80,7 +81,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The cards of one deck or binder ([deckId] null = Unsorted, scans in neither), one row per
- * physical card, in the order the sort bar picks. A card swiped away is deleted with an Undo offer.
+ * physical card (or a binder pocket's copies of one), in the order the sort bar picks. A card
+ * swiped away is deleted with an Undo offer.
  * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,7 +149,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                             Text(if (deckId == null) "Unsorted" else deck?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (loaded != null) {
                                 Text(
-                                    "${count(scans.size, "card")} · ${pricing.format(totals.total)}" +
+                                    "${count(totals.cards, "card")} · ${pricing.format(totals.total)}" +
                                         (if (totals.unpriced > 0) " (+${totals.unpriced} without a price)" else "") +
                                         (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
@@ -218,7 +220,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                     val rows = parts[board] ?: continue
                     if (hasParts) {
                         item(key = "part-${board.name}") {
-                            PartHeader(board, rows.size, pricing.format(rows.sumOf { totals.prices[it] ?: 0.0 }))
+                            val total = rows.sumOf { (totals.prices[it] ?: 0.0) * scans[it].copies }
+                            PartHeader(board, rows.sumOf { scans[it].copies }, pricing.format(total))
                         }
                     }
                     items(rows, key = { scans[it].id }) { i ->
@@ -236,8 +239,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     if (addingByName) AddByNameDialog(deckId, onDismiss = { addingByName = false })
     val current = deck
     if (renaming && current != null) RenameDeckDialog(current, onClose = { renaming = false })
-    if (deleting && current != null) DeleteDeckDialog(current, scans.size, onClose = { deleting = false }, onDeleted = onBack)
-    if (emptying) EmptyUnsortedDialog(scans.size, onClose = { emptying = false })
+    if (deleting && current != null) DeleteDeckDialog(current, totals.cards, onClose = { deleting = false }, onDeleted = onBack)
+    if (emptying) EmptyUnsortedDialog(totals.cards, onClose = { emptying = false })
     if (changingKind && current != null) {
         ChangeKindDialog(current, onClose = { changingKind = false })
     }
@@ -273,7 +276,7 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
             modifier = Modifier.size(48.dp, 64.dp),
         )
         Column(Modifier.weight(1f)) {
-            Text(scan.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(withCopies(scan.name, scan.copies), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull("${scan.setCode.uppercase()} #${scan.collectorNumber}", scan.lang.uppercase(), scan.rarity, finish.tag)
                     .joinToString(" · "),
@@ -290,7 +293,11 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
         Column(horizontalAlignment = Alignment.End) {
             Text(price ?: "–", style = MaterialTheme.typography.titleSmall)
             Text(
-                listOfNotNull(formatPriceAge(scan.pricesAt, now), scan.priceNote?.takeIf { price != null }).joinToString(" · "),
+                listOfNotNull(
+                    "each".takeIf { scan.copies > 1 && price != null },
+                    formatPriceAge(scan.pricesAt, now),
+                    scan.priceNote?.takeIf { price != null },
+                ).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

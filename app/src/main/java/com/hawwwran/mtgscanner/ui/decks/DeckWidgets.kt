@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -38,11 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +55,7 @@ import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.DeckSort
+import com.hawwwran.mtgscanner.data.MAX_COPIES
 import com.hawwwran.mtgscanner.data.SortKey
 import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.db.DeckEntity
@@ -382,6 +388,27 @@ fun BoardToggle(board: Board, onPick: (Board) -> Unit, modifier: Modifier = Modi
             )
         }
     }
+}
+
+/** − [copies] +: how many of the card one scan stands for (a binder pocket can hold several). [onStep] gets -1 or 1. */
+@Composable
+fun CopiesStepper(copies: Int, onStep: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onStep(-1) }, enabled = copies > 1) { Icon(Icons.Default.Remove, contentDescription = "One copy less") }
+        Text("$copies", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = 28.dp))
+        IconButton(onClick = { onStep(1) }, enabled = copies < MAX_COPIES) { Icon(Icons.Default.Add, contentDescription = "One copy more") }
+    }
+}
+
+/**
+ * [shown], or true once it was for [key]: outside a binder the copies control shows while a scan
+ * has several, and stepping it down to one mustn't take the control from under the finger.
+ */
+@Composable
+fun rememberCopiesShown(shown: Boolean, key: Any?): Boolean {
+    var was by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key, shown) { if (shown) was = true }
+    return shown || was
 }
 
 /** Added / Name / Price; the current one shows its direction, and tapping it again flips that. */

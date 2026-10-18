@@ -39,7 +39,8 @@ data class DeckEntity(
 
 /**
  * One recognised card: the user's photo, what Scryfall matched, and how. Each scan is one
- * physical card, so scanning the same card again makes another scan.
+ * physical card, so scanning the same card again makes another scan; in a binder one scan can
+ * stand for the [copies] in a pocket.
  */
 @Entity(
     tableName = "scans",
@@ -90,6 +91,7 @@ data class ScanEntity(
      * [com.hawwwran.mtgscanner.data.Localized]).
      */
     @ColumnInfo(defaultValue = "en") val printingLang: String = "en",
+    @ColumnInfo(defaultValue = "1") override val copies: Int = 1,
 ) : PricedCopy {
     /** A card added by name has none ([photoPath] empty). */
     val hasPhoto: Boolean get() = photoPath.isNotEmpty()
@@ -134,7 +136,8 @@ interface ScanDao {
     @Query("DELETE FROM scans")
     suspend fun deleteAll()
 
-    @Query("SELECT COUNT(*) FROM scans WHERE deckId IS :deckId")
+    /** Cards, copies included. */
+    @Query("SELECT COALESCE(SUM(copies), 0) FROM scans WHERE deckId IS :deckId")
     fun observeCountInDeck(deckId: Long?): Flow<Int>
 
     /** The deck's [limit] newest scans, newest first. */
@@ -142,7 +145,7 @@ interface ScanDao {
     fun observeNewestInDeck(deckId: Long?, limit: Int): Flow<List<ScanEntity>>
 
     @Query(
-        "SELECT deckId, board, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
+        "SELECT deckId, board, copies, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
             "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
@@ -171,11 +174,15 @@ interface ScanDao {
     @Query("UPDATE scans SET board = 'MAIN' WHERE deckId = :deckId")
     suspend fun allToMain(deckId: Long)
 
-    @Query("SELECT COUNT(*) FROM scans WHERE deckId = :deckId AND board != 'MAIN'")
+    @Query("SELECT COALESCE(SUM(copies), 0) FROM scans WHERE deckId = :deckId AND board != 'MAIN'")
     suspend fun countInParts(deckId: Long): Int
 
     @Query("UPDATE scans SET board = :board WHERE id = :id")
     suspend fun setBoard(id: Long, board: String)
+
+    /** Relative, so quick taps add up instead of each setting the count it saw. */
+    @Query("UPDATE scans SET copies = MAX(1, MIN(:max, copies + :delta)) WHERE id = :id")
+    suspend fun addCopies(id: Long, delta: Int, max: Int)
 
     @Query("UPDATE scans SET photoPath = :photoPath WHERE id = :id")
     suspend fun setPhoto(id: Long, photoPath: String)
@@ -198,6 +205,7 @@ interface ScanDao {
 data class DeckCard(
     val deckId: Long?,
     val board: String,
+    override val copies: Int,
     val colorIdentity: String?,
     override val pricesAt: Long,
     override val setCode: String,
@@ -286,7 +294,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 9)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 10)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -353,6 +361,13 @@ abstract class ScanDatabase : RoomDatabase() {
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE decks ADD COLUMN kind TEXT NOT NULL DEFAULT 'DECK'")
+            }
+        }
+
+        /** Copies in a binder pocket; every scan so far is one card. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scans ADD COLUMN copies INTEGER NOT NULL DEFAULT 1")
             }
         }
 

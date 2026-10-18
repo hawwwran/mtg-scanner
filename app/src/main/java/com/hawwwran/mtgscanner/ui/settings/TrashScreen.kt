@@ -47,6 +47,7 @@ import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberNow
 import com.hawwwran.mtgscanner.ui.then
 import com.hawwwran.mtgscanner.ui.toast
+import com.hawwwran.mtgscanner.ui.withCopies
 import java.io.File
 
 /**
@@ -100,7 +101,7 @@ fun TrashScreen(onBack: () -> Unit) {
     }
 
     if (emptying) {
-        val n = trashed?.size ?: 0
+        val n = trashed?.sumOf { it.scan.copies } ?: 0
         AlertDialog(
             onDismissRequest = { emptying = false },
             title = { Text("Empty Recently deleted?") },
@@ -135,7 +136,7 @@ private fun TrashRow(item: ScanRepository.Trashed, deck: String?, now: Long, onR
             modifier = Modifier.size(48.dp, 64.dp).clip(RoundedCornerShape(4.dp)),
         )
         Column(Modifier.weight(1f)) {
-            Text(scan.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(withCopies(scan.name, scan.copies), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull("${scan.setCode.uppercase()} #${scan.collectorNumber}", deck?.let { "from $it" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,

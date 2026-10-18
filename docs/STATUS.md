@@ -220,6 +220,18 @@ Last updated: 2026-10-18
   picker's Binders section, Move to Decks, and back with a sideboard Forest: asked, then the
   card was main, the card's screen without the part toggle. Test binder deleted, the scanner's
   target set back to Angels.
+- Copies in a binder pocket (user, 2026-10-18: "I scan pocket and might have more cards there").
+  A scan in a binder can stand for several copies: "×1" under the scanner toolbar's trash opens
+  a − N + stepper (scanning holds meanwhile), and the card's screen has "Copies − N +". Outside
+  a binder they show only for a scan that has several (moved out of one keeps its count). Deck
+  and binder counts and totals, the decklist ("3 Forest"), the scanner's badge, exports, imports
+  and the bin count copies; a row reads "3× Forest" with its price "each". Add by name still adds
+  one (then the stepper). DB v10 (`scans.copies`, default 1), rehearsed on a copy of the phone's
+  DB (scans as Room expects, but for the old `pricesAt` default that v9 has too; 1512 scans, 20
+  decks, 53 deleted kept); migrated on the phone after a backup (`temp/db-backup-v9-1018`).
+  Checked on the phone with a test binder: the card's stepper to 3 ("4,86 Kč each · 14,59 Kč for
+  3"), the row "3× Llanowar Elves" and "3 cards", the scanner's ×3, its menu down to 2, the
+  badge. Test binder deleted, the scanner's target set back to Angels (Side).
 
 ## Next
 

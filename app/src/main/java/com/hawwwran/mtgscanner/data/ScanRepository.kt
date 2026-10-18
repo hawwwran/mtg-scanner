@@ -228,6 +228,9 @@ class ScanRepository(
         finishPicks.trySend(FinishPick(id, null, onFailure))
     }
 
+    /** More or fewer copies ([delta]), kept within 1 to [MAX_COPIES]; under the lock, as whole-row writes are. */
+    suspend fun addCopies(id: Long, delta: Int) = updates.withLock { dao.addCopies(id, delta, MAX_COPIES) }
+
     /** A card moved into a binder meanwhile stays main. */
     suspend fun setBoard(id: Long, board: Board) = updates.withLock {
         dao.get(id)?.let { dao.setBoard(id, partIn(it.deckId, board).name) }
@@ -454,6 +457,9 @@ class ScanRepository(
 
 /** How long Recently deleted keeps a card. */
 const val TRASH_DAYS = 30L
+
+/** The most copies one scan stands for. */
+const val MAX_COPIES = 99
 
 /**
  * A printing as a scan keeps it: [card] is the English printing (Scryfall prices no other

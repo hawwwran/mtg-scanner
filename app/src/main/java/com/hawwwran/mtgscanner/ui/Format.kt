@@ -27,5 +27,8 @@ private const val NOW = "now"
 
 private fun formatDate(at: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(at))
 
+/** "Forest", or "3× Forest" for a scan standing for several copies. */
+fun withCopies(name: String, copies: Int): String = if (copies > 1) "$copies× $name" else name
+
 /** "1 card", "3 cards". */
 fun count(n: Int, noun: String): String = "$n ${if (n == 1) noun else noun + "s"}"

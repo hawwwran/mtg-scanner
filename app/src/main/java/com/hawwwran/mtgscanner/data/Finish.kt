@@ -46,6 +46,9 @@ interface PricedCopy {
     /** When the prices came from Scryfall (epoch ms). */
     val pricesAt: Long
 
+    /** How many of the card the row stands for: a binder pocket can hold several. */
+    val copies: Int get() = 1
+
     /** The printing's finishes; non-foil and foil when not known (scans from before they were stored). */
     val finishOptions: List<Finish>
         get() = finishes.split(',').mapNotNull { f -> Finish.entries.firstOrNull { it.scryfall == f } }
@@ -63,13 +66,15 @@ interface PricedCopy {
 }
 
 /**
- * What a list of copies adds up to: [total] sums the owned finishes' prices as [price] gives
- * them, [unpriced] copies have none, [oldestPricesAt] is the oldest fetch (null when empty).
+ * What a list of rows adds up to, each row [PricedCopy.copies] times: [cards] counted so,
+ * [total] sums the owned finishes' prices as [price] gives them ([prices]: one copy's, per row),
+ * [unpriced] copies have none, [oldestPricesAt] is the oldest fetch (null when empty).
  */
-class PriceTotals(copies: List<PricedCopy>, price: (PricedCopy) -> Double?) {
-    val owned: List<Finish> = copies.map { it.finish }
-    val prices: List<Double?> = copies.map(price)
-    val total: Double = prices.sumOf { it ?: 0.0 }
-    val unpriced: Int = prices.count { it == null }
-    val oldestPricesAt: Long? = copies.minOfOrNull { it.pricesAt }
+class PriceTotals(rows: List<PricedCopy>, price: (PricedCopy) -> Double?) {
+    val owned: List<Finish> = rows.map { it.finish }
+    val prices: List<Double?> = rows.map(price)
+    val cards: Int = rows.sumOf { it.copies }
+    val total: Double = rows.indices.sumOf { (prices[it] ?: 0.0) * rows[it].copies }
+    val unpriced: Int = rows.indices.sumOf { if (prices[it] == null) rows[it].copies else 0 }
+    val oldestPricesAt: Long? = rows.minOfOrNull { it.pricesAt }
 }

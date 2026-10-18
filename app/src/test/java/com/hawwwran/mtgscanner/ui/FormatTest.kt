@@ -33,4 +33,10 @@ class FormatTest {
         assertEquals("0 cards", count(0, "card"))
         assertEquals("75 printings", count(75, "printing"))
     }
+
+    @Test
+    fun `a scan of several copies says how many before its name`() {
+        assertEquals("Forest", withCopies("Forest", 1))
+        assertEquals("3× Forest", withCopies("Forest", 3))
+    }
 }

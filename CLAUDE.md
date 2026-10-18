@@ -134,6 +134,11 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   no parts: `DeckEntity.hasParts` hides the part toggles, and every way in stores main
   (`ScanRepository.partIn` for adds, `moveToDeck`'s SQL, the bin's restore, imports via
   `toEntity(hasParts)`); a deck made a binder (`setDeckKind`) has its cards moved to main.
+  A binder pocket can hold several copies: `ScanEntity.copies` (1 to `MAX_COPIES`), stepped by
+  the scanner toolbar's "×N" (under the trash, while scanning into a binder) and the detail
+  screen (`ScanRepository.addCopies`: relative SQL, under the lock); elsewhere only a scan with
+  several shows it. Counts, totals (`PriceTotals`, `DeckSummary`), decklists, the scanner's
+  badge and backups count copies; a row's price is one copy's ("each").
 - Deck parts (`Board`: commander, main, side, maybe): a scan's `board`; the scanner adds to the
   target deck's part (`DeckRepository.destination()`, taken when a card is accepted; never
   commander, which only the detail screen sets, for any number of cards; moved to another deck
@@ -246,8 +251,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 9 (4: deck parts, 5: the `trash`
-  table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`, 9: `decks.kind`); Room schemas are exported
+  Scryfall has no EUR price for etched). Scan DB is version 10 (4: deck parts, 5: the `trash`
+  table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`, 9: `decks.kind`,
+  10: `scans.copies`); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

@@ -140,7 +140,7 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
             title = { Text("Import a full backup") },
             text = {
                 Text(
-                    "${count(backup.decks.size, "deck")} and ${count(backup.scans.size, "card")}, exported " +
+                    "${count(backup.decks.size, "deck")} and ${count(backup.cards, "card")}, exported " +
                         "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(backup.exportedAt))}. " +
                         "Replace everything on this phone with it (its settings too), or add it to what is here?",
                 )

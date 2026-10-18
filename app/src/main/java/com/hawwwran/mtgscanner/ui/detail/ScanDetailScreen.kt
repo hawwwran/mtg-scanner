@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
+import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.data.priceNote
@@ -57,6 +58,8 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
+import com.hawwwran.mtgscanner.ui.decks.CopiesStepper
+import com.hawwwran.mtgscanner.ui.decks.rememberCopiesShown
 import com.hawwwran.mtgscanner.ui.decks.rememberDeck
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.data.Money
@@ -154,8 +157,19 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                 RefreshPriceButton(s.scryfallId)
             }
             DeckButton(s)
+            val deck = rememberDeck(s.deckId)
+            // A binder's pocket can hold several; elsewhere only a scan that has some (moved out of one).
+            if (rememberCopiesShown(deck?.deckKind == DeckKind.BINDER || s.copies > 1, s.id)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Copies", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.width(8.dp))
+                    CopiesStepper(s.copies, onStep = { delta ->
+                        container.inBackground(context, "Couldn't change the copies") { repo.addCopies(s.id, delta) }
+                    })
+                }
+            }
             // Only here can a card be made a commander.
-            if (rememberDeck(s.deckId)?.hasParts == true) {
+            if (deck?.hasParts == true) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
                     container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
                 }, boards = Board.entries)
@@ -260,6 +274,10 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         else -> ""
     }
     val pricing by rememberContainer().pricing.collectAsStateWithLifecycle()
+    val price = pricing.of(s)?.let {
+        pricing.format(it) + (s.priceNote?.let { note -> " ($note)" } ?: "") +
+            if (s.copies > 1) " each · ${pricing.format(it * s.copies)} for ${s.copies}" else ""
+    }
     val titleCheck = when (s.nameAgrees) {
         true -> "matches"
         false -> "DIFFERS: check the match"
@@ -269,7 +287,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         "Set" to "${s.setName} (${s.setCode.uppercase()}) #${s.collectorNumber}",
         "Language / rarity" to "${s.lang.uppercase()} · ${s.rarity}",
         "Finish" to finish,
-        "Price" to (pricing.of(s)?.let { pricing.format(it) + (s.priceNote?.let { note -> " ($note)" } ?: "") } ?: "–"),
+        "Price" to (price ?: "–"),
         "Cardmarket" to prices(owned, s.pricesEur, Pricing(Money.EUR, null)::format),
         "TCGplayer" to prices(owned, s.pricesUsd, Pricing(Money.USD, null)::format),
         "Prices fetched" to formatPriceAge(s.pricesAt, now),

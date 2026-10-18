@@ -2,6 +2,7 @@ package com.hawwwran.mtgscanner.ui.scan
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,7 +21,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +41,8 @@ import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.recognition.CardChoice
+import com.hawwwran.mtgscanner.ui.decks.CopiesStepper
+import com.hawwwran.mtgscanner.ui.decks.rememberCopiesShown
 import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.printing.LanguagePicker
 import com.hawwwran.mtgscanner.ui.printing.SetIcon
@@ -43,7 +53,9 @@ import com.hawwwran.mtgscanner.ui.rememberNow
  * What the last scan added, each part a quick edit (the user's design): the image and the name
  * open the scan vs original view (with the likely cards to pick from), the edition chip picks
  * another printing, the finish chip steps to the printing's next finish, the language chip sets
- * the card's language ([onLanguageMenu]: its menu is up), the trash deletes a false match.
+ * the card's language ([onLanguageMenu]: its menu is up), the trash deletes a false match. With
+ * [showCopies] (scanning into a binder, whose pocket can hold several), "×1" under the trash
+ * steps the copies ([onCopies] gets -1 or 1; [onCopiesMenu]: its menu is up).
  */
 @Composable
 fun ScanToolbar(
@@ -54,6 +66,9 @@ fun ScanToolbar(
     onLanguage: (String) -> Unit,
     onLanguageMenu: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    showCopies: Boolean,
+    onCopies: (Int) -> Unit,
+    onCopiesMenu: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val finish = scan.finish
@@ -105,7 +120,7 @@ fun ScanToolbar(
                     method?.byPicture == true -> "printing by picture"
                     else -> "printing unverified"
                 }
-                val priceNote = scan.priceNote?.let { " ($it)" }.orEmpty()
+                val priceNote = scan.priceNote?.let { " ($it)" }.orEmpty() + if (scan.copies > 1) " each" else ""
                 Text(
                     listOfNotNull(price?.let { "$it$priceNote · ${formatPriceAge(scan.pricesAt, now)}" } ?: "no price", note).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
@@ -113,7 +128,33 @@ fun ScanToolbar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete this scan") }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete this scan") }
+                if (rememberCopiesShown(showCopies, scan.id)) CopiesButton(scan.copies, onCopies, onCopiesMenu)
+            }
+        }
+    }
+}
+
+/** "×2", opening a stepper for the copies; [onOpenChange] tells when it is up. */
+@Composable
+private fun CopiesButton(copies: Int, onStep: (Int) -> Unit, onOpenChange: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val openChange by rememberUpdatedState(onOpenChange)
+    LaunchedEffect(open) { openChange(open) }
+    DisposableEffect(Unit) { onDispose { openChange(false) } }
+    Box {
+        Surface(onClick = { open = true }, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text("×$copies", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text(
+                "Copies",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            CopiesStepper(copies, onStep, Modifier.padding(horizontal = 8.dp))
         }
     }
 }

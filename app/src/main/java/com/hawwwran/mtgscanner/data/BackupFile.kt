@@ -31,6 +31,9 @@ data class Backup(
 ) {
     enum class Kind { DECK, ALL }
 
+    /** Cards in the file, copies included, as an import stores them ([toEntity]). */
+    val cards: Int get() = scans.sumOf { it.storedCopies }
+
     companion object {
         const val APP = "mtgscanner"
         const val FORMAT = 1
@@ -84,7 +87,12 @@ data class BackupScan(
     val board: String = "MAIN",
     /** Missing in files from before it: the card's own language, whose printing a scan kept then. */
     val printingLang: String? = null,
-)
+    /** Missing in files from before it: one. */
+    val copies: Int = 1,
+) {
+    /** A count the app never writes (hand-edited, damaged) is brought into range. */
+    val storedCopies: Int get() = copies.coerceIn(1, MAX_COPIES)
+}
 
 @Serializable
 data class BackupSettings(val currency: String, val beep: Boolean, val vibrate: Boolean, val sortKey: String, val sortAscending: Boolean)
@@ -92,7 +100,7 @@ data class BackupSettings(val currency: String, val beep: Boolean, val vibrate: 
 fun ScanEntity.toBackup(deck: Int?, photo: String) = BackupScan(
     deck, photo, createdAt, source, ocrText, scryfallId, name, setCode, setName, collectorNumber, lang, rarity, imageUrl,
     priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched, pricesAt, method, nameAgrees, finishes, starLines,
-    finishByHand, colorIdentity, board, printingLang,
+    finishByHand, colorIdentity, board, printingLang, copies,
 )
 
 /**
@@ -107,6 +115,7 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String, hasParts: Boolean = de
     starLines = starLines, finishByHand = finishByHand, deckId = deckId, colorIdentity = colorIdentity,
     board = if (hasParts) board else Board.MAIN.name,
     printingLang = printingLang ?: lang,
+    copies = storedCopies,
 )
 
 /** The decks as the file keeps them, numbered from 1. */
@@ -127,7 +136,9 @@ fun decklist(scans: List<ScanEntity>): String {
         cards.groupBy { Triple(it.name, it.setCode, it.collectorNumber) }
             .entries
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.key.first })
-            .joinToString("\n") { (printing, copies) -> "${copies.size} ${printing.first} (${printing.second.uppercase()}) ${printing.third}" }
+            .joinToString("\n") { (printing, rows) ->
+                "${rows.sumOf { it.copies }} ${printing.first} (${printing.second.uppercase()}) ${printing.third}"
+            }
     }
     if (parts.keys.all { it == Board.MAIN }) return lines(scans)
     return Board.entries.mapNotNull { board -> parts[board]?.let { "${board.header}\n${lines(it)}" } }.joinToString("\n\n")
