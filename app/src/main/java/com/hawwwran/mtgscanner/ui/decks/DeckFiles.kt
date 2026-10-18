@@ -58,8 +58,8 @@ fun rememberDeckFiles(): DeckFiles {
     val exportText = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val (deckId, name) = asked() to askedName
-        container.inBackground(context, "Couldn't export the decklist") { backups.writeText(uri, backups.decklist(deckId)) }
-            .then(container) { toast(context, "Decklist of $name saved") }
+        container.inBackground(context, "Couldn't export the list") { backups.writeText(uri, backups.decklist(deckId)) }
+            .then(container) { toast(context, "List of $name saved") }
     }
     val importZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -84,10 +84,11 @@ fun rememberDeckFiles(): DeckFiles {
             exportText.launch(fileName(name, "txt"))
         },
         copyList = { deckId, _ ->
-            container.inBackground(context, "Couldn't copy the decklist") { backups.decklist(deckId) }.then(container) { text ->
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Decklist", text))
+            // "List": a deck's decklist or a binder's card list.
+            container.inBackground(context, "Couldn't copy the list") { backups.decklist(deckId) }.then(container) { text ->
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Card list", text))
                 // Android 13 on shows its own note of a copy.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(context, "Decklist copied")
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(context, "List copied")
             }
         },
         importCards = { deckId, name ->

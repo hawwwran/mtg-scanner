@@ -68,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hawwwran.mtgscanner.ui.compare.ChooseCardDialog
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
+import com.hawwwran.mtgscanner.ui.decks.rememberDeck
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
@@ -260,8 +261,8 @@ fun ScanScreen(
 }
 
 /**
- * The deck new scans go into (a menu picks another or makes one; scanning holds meanwhile) and,
- * for a deck, its part: main, sideboard or maybe.
+ * The deck or binder new scans go into (a menu picks another or makes one; scanning holds
+ * meanwhile) and, for a deck, its part: main, sideboard or maybe.
  */
 @Composable
 private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
@@ -269,12 +270,13 @@ private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
     val container = rememberContainer()
     val target by container.decks.target.collectAsStateWithLifecycle()
     val board by container.decks.targetBoard.collectAsStateWithLifecycle()
+    val targetDeck = rememberDeck(target)
     Row(verticalAlignment = Alignment.CenterVertically) {
         DeckPicker(
             current = target,
             onPick = { container.decks.setTarget(it) },
-            onNewDeck = { name ->
-                container.inBackground(context, "Couldn't create the deck") { container.decks.setTarget(container.decks.create(name)) }
+            onNewDeck = { name, kind ->
+                container.inBackground(context, "Couldn't create the ${kind.noun}") { container.decks.setTarget(container.decks.create(name, kind)) }
             },
             onOpenChange = onOpenChange,
             onDecksLoaded = { decks -> target?.let { id -> if (decks.none { it.id == id }) container.decks.clearTargetIf(id) } },
@@ -286,8 +288,7 @@ private fun TargetDeckChip(onOpenChange: (Boolean) -> Unit) {
                 modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             )
         }
-        // Unsorted isn't a deck: no parts.
-        if (target != null) {
+        if (targetDeck?.hasParts == true) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),

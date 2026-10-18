@@ -79,8 +79,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
- * The cards of one deck ([deckId] null = Unsorted, scans in no deck), one row per physical card,
- * in the order the sort bar picks. A card swiped away is deleted with an Undo offer.
+ * The cards of one deck or binder ([deckId] null = Unsorted, scans in neither), one row per
+ * physical card, in the order the sort bar picks. A card swiped away is deleted with an Undo offer.
  * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,6 +135,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var emptying by remember { mutableStateOf(false) }
+    var changingKind by remember { mutableStateOf(false) }
+    val noun = deck?.deckKind?.noun ?: "deck"
 
     Scaffold(
         topBar = {
@@ -174,7 +176,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                             }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
                         }
                         IconButton(onClick = { addingByName = true }) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
-                        IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this deck") }
+                        IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this $noun") }
                         if (deckId == null) {
                             DeckMenuButton(null, deckName(null), files, onEmpty = { emptying = true }.takeIf { scans.isNotEmpty() })
                         } else {
@@ -189,6 +191,8 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                                     onDelete = { deleting = true },
                                     hasCover = d.coverPath != null,
                                     onTakeCover = onTakeCover,
+                                    kind = d.deckKind,
+                                    onChangeKind = { changingKind = true },
                                 )
                             }
                         }
@@ -206,12 +210,13 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
             }
         } else {
             val listState = rememberOrderListState(sort)
-            // A deck lists its parts apart, each in the chosen order; Unsorted has none.
+            // A deck lists its parts apart, each in the chosen order; Unsorted and binders have none.
+            val hasParts = deck?.hasParts == true
             val parts = remember(scans) { scans.indices.groupBy { Board.of(scans[it].board) } }
             LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
                 for (board in Board.entries) {
                     val rows = parts[board] ?: continue
-                    if (deckId != null) {
+                    if (hasParts) {
                         item(key = "part-${board.name}") {
                             PartHeader(board, rows.size, pricing.format(rows.sumOf { totals.prices[it] ?: 0.0 }))
                         }
@@ -233,6 +238,9 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     if (renaming && current != null) RenameDeckDialog(current, onClose = { renaming = false })
     if (deleting && current != null) DeleteDeckDialog(current, scans.size, onClose = { deleting = false }, onDeleted = onBack)
     if (emptying) EmptyUnsortedDialog(scans.size, onClose = { emptying = false })
+    if (changingKind && current != null) {
+        ChangeKindDialog(current, onClose = { changingKind = false })
+    }
 }
 
 @Composable

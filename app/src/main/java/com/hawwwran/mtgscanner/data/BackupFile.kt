@@ -39,10 +39,18 @@ data class Backup(
 
 /**
  * [key] ties scans to it within the file; ids are given anew on import. [inTotal] is missing in
- * files from before it: counted. [cover] is the cover photo's entry, "" for none.
+ * files from before it: counted. [cover] is the cover photo's entry, "" for none. [kind] is a
+ * [DeckKind] name; files from before binders hold decks.
  */
 @Serializable
-data class BackupDeck(val key: Int, val name: String, val createdAt: Long, val inTotal: Boolean = true, val cover: String = "")
+data class BackupDeck(
+    val key: Int,
+    val name: String,
+    val createdAt: Long,
+    val inTotal: Boolean = true,
+    val cover: String = "",
+    val kind: String = DeckKind.DECK.name,
+)
 
 /** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry ("" for none). */
 @Serializable
@@ -87,21 +95,25 @@ fun ScanEntity.toBackup(deck: Int?, photo: String) = BackupScan(
     finishByHand, colorIdentity, board, printingLang,
 )
 
-/** Unsorted ([deckId] null) has no parts: its cards are main whatever the file says. */
-fun BackupScan.toEntity(deckId: Long?, photoPath: String) = ScanEntity(
+/**
+ * Unsorted ([deckId] null) and a binder ([hasParts] false) have no parts: their cards are main
+ * whatever the file says.
+ */
+fun BackupScan.toEntity(deckId: Long?, photoPath: String, hasParts: Boolean = deckId != null) = ScanEntity(
     createdAt = createdAt, source = source, photoPath = photoPath, ocrText = ocrText, scryfallId = scryfallId, name = name,
     setCode = setCode, setName = setName, collectorNumber = collectorNumber, lang = lang, rarity = rarity, imageUrl = imageUrl,
     priceEur = priceEur, priceEurFoil = priceEurFoil, priceUsd = priceUsd, priceUsdFoil = priceUsdFoil,
     priceUsdEtched = priceUsdEtched, pricesAt = pricesAt, method = method, nameAgrees = nameAgrees, finishes = finishes,
     starLines = starLines, finishByHand = finishByHand, deckId = deckId, colorIdentity = colorIdentity,
-    board = if (deckId == null) Board.MAIN.name else board,
+    board = if (hasParts) board else Board.MAIN.name,
     printingLang = printingLang ?: lang,
 )
 
 /** The decks as the file keeps them, numbered from 1. */
 fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
     decks.mapIndexed { i, deck ->
-        deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal, deck.coverPath?.let { photoEntry(File(it)) }.orEmpty())
+        val cover = deck.coverPath?.let { photoEntry(File(it)) }.orEmpty()
+        deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal, cover, deck.kind)
     }.toMap()
 
 /**

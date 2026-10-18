@@ -68,6 +68,16 @@ class BackupFileTest {
     }
 
     @Test
+    fun `a binder stays a binder and its cards are main, a deck from an older file is a deck`() {
+        val binder = DeckEntity(id = 7, name = "Rares", createdAt = 5, kind = DeckKind.BINDER.name)
+        assertEquals("BINDER", backupDecks(listOf(binder)).getValue(7).kind)
+        assertEquals("MAIN", scan.toBackup(deck = 1, photo = "").toEntity(deckId = 3, photoPath = "", hasParts = false).board)
+        assertEquals("SIDE", scan.toBackup(deck = 1, photo = "").toEntity(deckId = 3, photoPath = "").board)
+        val old = """{"key":1,"name":"Green","createdAt":5}"""
+        assertEquals(DeckKind.DECK, DeckKind.of(kotlinx.serialization.json.Json.decodeFromString(BackupDeck.serializer(), old).kind))
+    }
+
+    @Test
     fun `a deck's cover travels as a photo entry, a deck from an older file has none`() {
         val cover = temp.newFile("box.jpg").apply { writeBytes(byteArrayOf(7, 8)) }
         val decks = backupDecks(

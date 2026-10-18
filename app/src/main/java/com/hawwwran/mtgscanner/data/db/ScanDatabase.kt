@@ -13,13 +13,14 @@ import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.PricedCopy
 import kotlinx.coroutines.flow.Flow
 
 /**
- * A named group of scans (a deck). Deleting it deletes its scans. [inTotal]: its price counts in
- * the sum over all decks (not a deck of printed proxies). [coverPath]: the user's photo of the
- * deck (its box), next to the scans' photos; null for none.
+ * A named group of scans: a deck or a binder ([kind], a [DeckKind] name). Deleting it deletes its
+ * scans. [inTotal]: its price counts in the sum over all decks (not a deck of printed proxies).
+ * [coverPath]: the user's photo of the deck (its box), next to the scans' photos; null for none.
  */
 @Entity(tableName = "decks")
 data class DeckEntity(
@@ -28,7 +29,13 @@ data class DeckEntity(
     val createdAt: Long,
     @ColumnInfo(defaultValue = "1") val inTotal: Boolean = true,
     val coverPath: String? = null,
-)
+    @ColumnInfo(defaultValue = "DECK") val kind: String = DeckKind.DECK.name,
+) {
+    val deckKind: DeckKind get() = DeckKind.of(kind)
+
+    /** A deck has parts; a binder's cards are all main. */
+    val hasParts: Boolean get() = deckKind == DeckKind.DECK
+}
 
 /**
  * One recognised card: the user's photo, what Scryfall matched, and how. Each scan is one
@@ -151,14 +158,21 @@ interface ScanDao {
     suspend fun photoPaths(): List<String>
 
     /**
-     * Unsorted has no parts: a card moved there is main. A commander is one only in its own
-     * deck: moved to another, it is main there.
+     * Unsorted and binders have no parts: a card moved there is main. A commander is one only in
+     * its own deck: moved to another, it is main there.
      */
     @Query(
         "UPDATE scans SET deckId = :deckId, board = CASE WHEN :deckId IS NULL THEN 'MAIN' " +
+            "WHEN (SELECT kind FROM decks WHERE id = :deckId) = 'BINDER' THEN 'MAIN' " +
             "WHEN board = 'COMMANDER' AND deckId IS NOT :deckId THEN 'MAIN' ELSE board END WHERE id = :id",
     )
     suspend fun moveToDeck(id: Long, deckId: Long?)
+
+    @Query("UPDATE scans SET board = 'MAIN' WHERE deckId = :deckId")
+    suspend fun allToMain(deckId: Long)
+
+    @Query("SELECT COUNT(*) FROM scans WHERE deckId = :deckId AND board != 'MAIN'")
+    suspend fun countInParts(deckId: Long): Int
 
     @Query("UPDATE scans SET board = :board WHERE id = :id")
     suspend fun setBoard(id: Long, board: String)
@@ -244,6 +258,9 @@ interface DeckDao {
     @Query("UPDATE decks SET inTotal = :inTotal WHERE id = :id")
     suspend fun setInTotal(id: Long, inTotal: Boolean)
 
+    @Query("UPDATE decks SET kind = :kind WHERE id = :id")
+    suspend fun setKind(id: Long, kind: String)
+
     @Query("UPDATE decks SET coverPath = :coverPath WHERE id = :id")
     suspend fun setCover(id: Long, coverPath: String?)
 
@@ -269,7 +286,7 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 8)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 9)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -329,6 +346,13 @@ abstract class ScanDatabase : RoomDatabase() {
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE decks ADD COLUMN coverPath TEXT")
+            }
+        }
+
+        /** Binders; every deck so far is a deck. */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE decks ADD COLUMN kind TEXT NOT NULL DEFAULT 'DECK'")
             }
         }
 

@@ -58,6 +58,7 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.ui.compare.CARD_ASPECT
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
+import com.hawwwran.mtgscanner.ui.decks.rememberDeck
 import com.hawwwran.mtgscanner.ui.decks.deckName
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.CurrentPrinting
@@ -68,8 +69,6 @@ import com.hawwwran.mtgscanner.ui.then
 import com.hawwwran.mtgscanner.ui.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -86,8 +85,9 @@ fun AddByNameDialog(deckId: Long?, onDismiss: () -> Unit) {
     val catalog by container.catalog.catalog.collectAsStateWithLifecycle()
     val index by container.visual.index.collectAsStateWithLifecycle()
     val board by container.decks.targetBoard.collectAsStateWithLifecycle()
-    val deckFlow = remember(deckId) { deckId?.let { id -> container.decks.observe(id).map { deckName(it) } } ?: flowOf(deckName(null)) }
-    val deck by deckFlow.collectAsStateWithLifecycle(initialValue = "")
+    val target = rememberDeck(deckId)
+    val deck = if (deckId == null || target != null) deckName(target) else ""
+    val hasParts = target?.hasParts == true
     var query by remember { mutableStateOf("") }
     val results by produceState(emptyList<String>(), query, catalog) {
         // A short pause first: a key pressed meanwhile cancels this search before it starts.
@@ -152,8 +152,7 @@ fun AddByNameDialog(deckId: Long?, onDismiss: () -> Unit) {
                         },
                         modifier = Modifier.weight(1f).focusRequester(focus),
                     )
-                    // Unsorted isn't a deck: no parts.
-                    if (deckId != null) BoardToggle(board, container.decks::setTargetBoard, Modifier.width(196.dp))
+                    if (hasParts) BoardToggle(board, container.decks::setTargetBoard, Modifier.width(196.dp))
                 }
                 Matches(results, picked, catalogReady = catalog != null, query = query, imageOf = { index?.anyPrintingOf(it) }) { picked = it }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -188,11 +187,12 @@ fun AddByNameDialog(deckId: Long?, onDismiss: () -> Unit) {
                     Spacer(Modifier.weight(1f))
                     Button(onClick = {
                         val card = printing ?: return@Button
-                        val part = if (deckId == null) Board.MAIN else board
+                        // A deck not read yet keeps the part picked; ScanRepository makes a binder's main.
+                        val part = if (deckId == null || target?.hasParts == false) Board.MAIN else board
                         val chosen = printingPicked
                         container.inBackground(context, "Couldn't add ${card.name}") { container.scans.addByName(card, chosen, deckId, part) }
                             .then(container) {
-                                toast(context, "Added ${card.name}" + if (deckId != null) " to ${part.title.lowercase()}" else "")
+                                toast(context, "Added ${card.name}" + if (hasParts) " to ${part.title.lowercase()}" else "")
                             }
                         query = ""
                         picked = null

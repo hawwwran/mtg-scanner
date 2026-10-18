@@ -205,6 +205,19 @@ Last updated: 2026-10-18
   phone: migrated after a backup (`temp/db-backup-v7-1018`); a test deck took a cover from the
   menu, from the slot and from the gallery (vivo's picker wants "Hotovo" after the tap), lost it
   with Remove, and its file went with the deck.
+- Binders (user, 2026-10-18; `docs/plans/binders.md`): decks and binders apart. The decks list's
+  title is "Decks ▾" / "Binders ▾" (remembered); each list has Unsorted on top, its own "All:"
+  total, sort and New deck / New binder. A binder is a plain list of cards: no Main / Side /
+  Maybe / Commander anywhere (toggles hidden, cards stored main however they come in), card
+  list instead of decklist in its menu. A deck's menu moves it to Binders (asked first when
+  cards would leave its parts) and back. Deck pickers list the binders under their own label
+  and can make either. DB v9 (`decks.kind`), rehearsed on a copy (1512 scans, 20 decks, all
+  decks; moving a sideboard card into a binder makes it main); migrated on the phone after a
+  backup (`temp/db-backup-v8-1018`). Checked on the phone with a test binder: the switch, the
+  empty Binders list, creating one, its menu, add by name and the scanner without parts, the
+  picker's Binders section, Move to Decks, and back with a sideboard Forest: asked, then the
+  card was main, the card's screen without the part toggle. Test binder deleted, the scanner's
+  target set back to Angels.
 
 ## Next
 

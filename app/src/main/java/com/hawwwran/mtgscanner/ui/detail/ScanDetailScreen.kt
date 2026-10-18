@@ -57,6 +57,7 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
+import com.hawwwran.mtgscanner.ui.decks.rememberDeck
 import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.data.Money
 import com.hawwwran.mtgscanner.data.Pricing
@@ -153,8 +154,8 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                 RefreshPriceButton(s.scryfallId)
             }
             DeckButton(s)
-            // Unsorted has no parts. Only here can a card be made a commander.
-            if (s.deckId != null) {
+            // Only here can a card be made a commander.
+            if (rememberDeck(s.deckId)?.hasParts == true) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
                     container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
                 }, boards = Board.entries)
@@ -286,7 +287,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
     }
 }
 
-/** Which deck the card is in; moves it, also into a deck made here. */
+/** Which deck or binder the card is in; moves it, also into one made here. */
 @Composable
 private fun DeckButton(s: ScanEntity) {
     val context = LocalContext.current
@@ -297,14 +298,14 @@ private fun DeckButton(s: ScanEntity) {
         onPick = { deckId ->
             val moved = container.inBackground(context, "Couldn't move the card") { container.scans.moveToDeck(s.id, deckId) }
             scope.launch {
-                if (moved.await() == false) Toast.makeText(context, "That deck was just deleted", Toast.LENGTH_LONG).show()
+                if (moved.await() == false) Toast.makeText(context, "That one was just deleted", Toast.LENGTH_LONG).show()
             }
         },
-        onNewDeck = { name ->
-            container.inBackground(context, "Couldn't create the deck") { container.scans.moveToDeck(s.id, container.decks.create(name)) }
+        onNewDeck = { name, kind ->
+            container.inBackground(context, "Couldn't create the ${kind.noun}") { container.scans.moveToDeck(s.id, container.decks.create(name, kind)) }
         },
     ) { name, open ->
-        OutlinedButton(onClick = open, enabled = name != null) { Text("Deck: ${name ?: "..."} ▾") }
+        OutlinedButton(onClick = open, enabled = name != null) { Text("In: ${name ?: "..."} ▾") }
     }
 }
 

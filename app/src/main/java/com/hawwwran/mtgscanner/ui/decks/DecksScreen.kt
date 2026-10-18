@@ -17,10 +17,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
@@ -61,7 +66,8 @@ import java.io.File
 import kotlinx.coroutines.launch
 
 /**
- * The app's first screen: the decks, with Unsorted (scans in no deck) first. [onOpenDeck] gets
+ * The app's first screen: the decks or the binders (the title switches), with Unsorted (scans in
+ * no deck or binder) first in both. [onOpenDeck] gets
  * null for Unsorted; [onScanInto] opens the scanner into a deck (null = Unsorted), [onScan] into
  * the one it scanned into last; [onTakeCover] the camera for a deck's cover.
  */
@@ -80,7 +86,10 @@ fun DecksScreen(
     // Null until the first read, so an empty state doesn't flash.
     val priced by summariesFlow.collectAsStateWithLifecycle(initialValue = null)
     val listSort by container.decks.listSort.collectAsStateWithLifecycle()
-    val summaries = remember(priced, listSort) { priced?.second?.let { sortDecks(it, listSort) } }
+    val kind by container.decks.listKind.collectAsStateWithLifecycle()
+    val summaries = remember(priced, listSort, kind) {
+        priced?.second?.filter { it.deck == null || it.deck.deckKind == kind }?.let { sortDecks(it, listSort) }
+    }
     // The sums' own: the chosen currency can be newer than the sums still being worked out.
     val pricing = priced?.first ?: container.pricing.value
     val now by rememberNow()
@@ -90,6 +99,7 @@ fun DecksScreen(
     val files = rememberDeckFiles()
     var renaming by remember { mutableStateOf<DeckSummary?>(null) }
     var deleting by remember { mutableStateOf<DeckSummary?>(null) }
+    var changingKind by remember { mutableStateOf<DeckSummary?>(null) }
 
     Scaffold(
         topBar = {
@@ -97,7 +107,8 @@ fun DecksScreen(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("Decks")
+                            KindSwitch(kind, onPick = container.decks::setListKind)
+                            // The list shown: Unsorted and the decks, or Unsorted and the binders (the user's pick).
                             summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
                                 // Decks of proxies are left out of the price (the user's pick), not the count.
                                 val counted = rows.filter { it.deck?.inTotal != false }
@@ -117,7 +128,7 @@ fun DecksScreen(
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                     },
                 )
-                // Unsorted and at least two decks: something to order.
+                // Unsorted and at least two decks or binders: something to order.
                 if ((summaries?.size ?: 0) > 2) SortBar(listSort, onTap = { container.decks.setListSort(listSort.tapped(it)) })
             }
         },
@@ -125,12 +136,12 @@ fun DecksScreen(
             ExtendedFloatingActionButton(
                 onClick = { creating = true },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("New deck") },
+                text = { Text("New ${kind.noun}") },
             )
         },
     ) { padding ->
         val rows = summaries ?: return@Scaffold
-        val listState = rememberOrderListState(listSort)
+        val listState = rememberOrderListState(listSort, of = kind)
         // Room under the last row for the New deck button.
         LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
             items(rows, key = { it.deck?.id ?: UNSORTED_ID }) { summary ->
@@ -146,17 +157,29 @@ fun DecksScreen(
                         onTakeCover = { onTakeCover(summary.deck.id) },
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
+                        onChangeKind = { changingKind = summary },
                     )
                 }
                 HorizontalDivider()
+            }
+            if (rows.size == 1) {
+                item {
+                    Text(
+                        "No ${kind.plural.lowercase()} yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
         }
     }
 
     if (creating) {
-        DeckNameDialog("New deck", "", "Create", onConfirm = { name ->
+        val newKind = kind
+        DeckNameDialog("New ${newKind.noun}", "", "Create", onConfirm = { name ->
             creating = false
-            val created = container.inBackground(context, "Couldn't create the deck") { container.decks.create(name) }
+            val created = container.inBackground(context, "Couldn't create the ${newKind.noun}") { container.decks.create(name, newKind) }
             scope.launch { created.await()?.let { if (isShown()) onOpenDeck(it) } }
         }, onDismiss = { creating = false })
     }
@@ -164,6 +187,35 @@ fun DecksScreen(
     deleting?.let { summary ->
         val deck = summary.deck ?: return@let
         DeleteDeckDialog(deck, summary.cards, onClose = { deleting = null })
+    }
+    changingKind?.let { summary ->
+        val deck = summary.deck ?: return@let
+        ChangeKindDialog(deck, onClose = { changingKind = null })
+    }
+}
+
+/** The title: the list shown, "Decks ▾" or "Binders ▾"; its menu shows the other. */
+@Composable
+private fun KindSwitch(kind: DeckKind, onPick: (DeckKind) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.clickable { menu = true }, verticalAlignment = Alignment.CenterVertically) {
+            Text(kind.plural)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = "Switch between decks and binders")
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DeckKind.entries.forEach { k ->
+                DropdownMenuItem(
+                    text = { Text(k.plural) },
+                    onClick = { menu = false; onPick(k) },
+                    trailingIcon = if (k == kind) {
+                        { Icon(Icons.Default.Check, contentDescription = "shown") }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -177,6 +229,7 @@ private fun DeckRow(
     onTakeCover: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onChangeKind: () -> Unit,
 ) {
     val cover = summary.deck?.coverPath
     Row(
@@ -209,6 +262,8 @@ private fun DeckRow(
             onDelete = onDelete,
             hasCover = cover != null,
             onTakeCover = onTakeCover,
+            kind = summary.deck?.deckKind,
+            onChangeKind = onChangeKind,
         )
     }
 }
@@ -262,7 +317,7 @@ private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onCli
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(deckName(null), style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic)
             Text(
-                "${count(summary.cards, "card")} in no deck",
+                "${count(summary.cards, "card")} in no deck or binder",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

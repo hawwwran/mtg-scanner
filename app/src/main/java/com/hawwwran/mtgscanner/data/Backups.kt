@@ -137,22 +137,24 @@ class Backups(
                     scanDao.deleteAll()
                     deckDao.deleteAll()
                 }
-                val deckIds = if (target is Target.IntoDeck) {
+                val made = if (target is Target.IntoDeck) {
                     emptyMap()
                 } else {
                     backup.decks.associate {
                         val cover = staged.files[it.cover]?.absolutePath
-                        it.key to deckDao.insert(DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal, coverPath = cover))
+                        val kind = DeckKind.of(it.kind).name
+                        val deck = DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal, coverPath = cover, kind = kind)
+                        it.key to deck.copy(id = deckDao.insert(deck))
                     }
                 }
                 // A deck deleted while the file was picked: its cards go to Unsorted, as a scan's do.
-                val intoDeck = (target as? Target.IntoDeck)?.deckId?.takeIf { deckDao.get(it) != null }
+                val intoDeck = (target as? Target.IntoDeck)?.deckId?.let { deckDao.get(it) }
                 for (scan in backup.scans) {
-                    val deckId = if (target is Target.IntoDeck) intoDeck else scan.deck?.let(deckIds::get)
+                    val deck = if (target is Target.IntoDeck) intoDeck else scan.deck?.let(made::get)
                     // A photo the file lacks: the card still comes back, without its picture. None at
                     // all: a card added by name.
                     val photo = if (scan.photo.isEmpty()) "" else (staged.files[scan.photo] ?: File(photoDir, "${UUID.randomUUID()}.jpg")).absolutePath
-                    scanDao.insert(scan.toEntity(deckId, photo))
+                    scanDao.insert(scan.toEntity(deck?.id, photo, deck?.hasParts == true))
                 }
                 Imported(if (target is Target.IntoDeck) emptyList() else backup.decks.map { it.name }, backup.scans.size)
             }

@@ -66,8 +66,8 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
 /**
- * [prefs] keeps the scanner's target deck, the cards' sort order and the decks list's across
- * restarts. Covers are saved in [photoDir] with the scans' photos, so backups carry them alike.
+ * [prefs] keeps the scanner's target deck, the cards' sort order, the decks list's and which
+ * list it shows across restarts. Covers are saved in [photoDir] with the scans' photos, so backups carry them alike.
  */
 class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPreferences, private val photoDir: File) {
     private val decks = db.decks()
@@ -88,9 +88,19 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         saveSort(sort, SORT_KEY, SORT_ASCENDING)
     }
 
+    private val _listKind = MutableStateFlow(DeckKind.of(prefs.getString(LIST_KIND_KEY, null)))
+
+    /** Whether the decks list shows the decks or the binders. */
+    val listKind: StateFlow<DeckKind> = _listKind
+
+    fun setListKind(kind: DeckKind) {
+        _listKind.value = kind
+        prefs.edit { putString(LIST_KIND_KEY, kind.name) }
+    }
+
     private val _listSort = MutableStateFlow(loadSort(LIST_SORT_KEY, LIST_SORT_ASCENDING))
 
-    /** How the decks list orders the decks. */
+    /** How the decks list orders the decks (and the binders). */
     val listSort: StateFlow<DeckSort> = _listSort
 
     fun setListSort(sort: DeckSort) {
@@ -116,7 +126,10 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         prefs.edit { putString(BOARD_KEY, board.name) }
     }
 
-    /** The part a card added to [deckId] now goes into: Unsorted has no parts. */
+    /**
+     * The part a card added to [deckId] now goes into: Unsorted has no parts. Nor has a binder,
+     * which [ScanRepository] makes main on insert.
+     */
     fun boardFor(deckId: Long?): Board = if (deckId == null) Board.MAIN else targetBoard.value
 
     /** Where the scanner adds a card now: taken when a card is accepted, not when it is resolved. */
@@ -164,11 +177,15 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
     fun observeNewest(deckId: Long?, limit: Int): Flow<List<ScanEntity>> =
         scans.observeNewestInDeck(deckId, limit).map { it.asReversed() }
 
-    suspend fun create(name: String): Long = decks.insert(DeckEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
+    suspend fun create(name: String, kind: DeckKind = DeckKind.DECK): Long =
+        decks.insert(DeckEntity(name = name.trim(), createdAt = System.currentTimeMillis(), kind = kind.name))
 
     suspend fun rename(id: Long, name: String) = decks.rename(id, name.trim())
 
     suspend fun setInTotal(id: Long, inTotal: Boolean) = decks.setInTotal(id, inTotal)
+
+    /** Cards outside the main deck: the commander, sideboard and maybe parts. */
+    suspend fun cardsInParts(id: Long): Int = scans.countInParts(id)
 
     /**
      * The deck's cover ([photo] null removes it); the one it replaces is deleted. Nothing changes
@@ -201,6 +218,7 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         const val SORT_ASCENDING = "sort_ascending"
         const val LIST_SORT_KEY = "list_sort_key"
         const val LIST_SORT_ASCENDING = "list_sort_ascending"
+        const val LIST_KIND_KEY = "list_kind"
         const val BOARD_KEY = "target_board"
     }
 }

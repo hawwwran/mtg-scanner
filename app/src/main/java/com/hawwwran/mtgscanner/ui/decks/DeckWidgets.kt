@@ -21,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -32,6 +33,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,13 +48,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
+import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.DeckSort
 import com.hawwwran.mtgscanner.data.SortKey
+import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -103,10 +108,11 @@ fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfi
 }
 
 /**
- * ⋮ with a deck's actions: Rename and Delete when given (Unsorted has neither, but Empty), whether
- * it counts in the sum over all decks ([inTotal], a deck's), its cover photo (taken or retaken by
- * [onTakeCover], removed here), then its files: export, decklist (to a file or the clipboard),
- * import cards into it. [deckId] null = Unsorted.
+ * ⋮ with a deck's or a binder's actions: Rename and Delete when given (Unsorted has neither, but
+ * Empty), whether it counts in the sum over all decks ([inTotal], a deck's), its cover photo
+ * (taken or retaken by [onTakeCover], removed here), moving it to the other list
+ * ([onChangeKind]), then its files: export, decklist (to a file or the clipboard), import cards
+ * into it. [deckId] null = Unsorted; [kind] null for it too.
  */
 @Composable
 fun DeckMenuButton(
@@ -119,6 +125,8 @@ fun DeckMenuButton(
     onEmpty: (() -> Unit)? = null,
     hasCover: Boolean = false,
     onTakeCover: (() -> Unit)? = null,
+    kind: DeckKind? = null,
+    onChangeKind: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val container = rememberContainer()
@@ -143,15 +151,18 @@ fun DeckMenuButton(
                 )
             }
             onTakeCover?.let { item(if (hasCover) "Retake cover photo" else "Take cover photo", it) }
+            onChangeKind?.let { item(if (kind == DeckKind.BINDER) "Move to Decks" else "Move to Binders", it) }
             if (deckId != null && hasCover) {
                 item("Remove cover photo") {
                     container.inBackground(context, "Couldn't remove the cover") { container.decks.setCover(deckId, null) }
                 }
             }
             if (onRename != null || onDelete != null || onEmpty != null || inTotal != null || onTakeCover != null) HorizontalDivider()
-            item("Export deck…") { files.export(deckId, name) }
-            item("Export decklist…") { files.exportList(deckId, name) }
-            item("Copy decklist") { files.copyList(deckId, name) }
+            // A binder's list has no parts: a card list, not a decklist.
+            val list = if (kind == DeckKind.BINDER) "card list" else "decklist"
+            item("Export ${(kind ?: DeckKind.DECK).noun}…") { files.export(deckId, name) }
+            item("Export $list…") { files.exportList(deckId, name) }
+            item("Copy $list") { files.copyList(deckId, name) }
             item("Import cards…") { files.importCards(deckId, name) }
         }
     }
@@ -162,10 +173,59 @@ fun DeckMenuButton(
 fun RenameDeckDialog(deck: DeckEntity, onClose: () -> Unit) {
     val context = LocalContext.current
     val container = rememberContainer()
-    DeckNameDialog("Rename deck", deck.name, "Rename", onConfirm = { name ->
+    val noun = deck.deckKind.noun
+    DeckNameDialog("Rename $noun", deck.name, "Rename", onConfirm = { name ->
         onClose()
-        container.inBackground(context, "Couldn't rename the deck") { container.decks.rename(deck.id, name) }
+        container.inBackground(context, "Couldn't rename the $noun") { container.decks.rename(deck.id, name) }
     }, onDismiss = onClose)
+}
+
+/**
+ * Moves [deck] to the other list. A deck becoming a binder loses its parts: asked first when
+ * any of its cards are outside the main deck (counted in the database, not from a list that may
+ * still be loading), done at once otherwise.
+ */
+@Composable
+fun ChangeKindDialog(deck: DeckEntity, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val container = rememberContainer()
+    val to = if (deck.hasParts) DeckKind.BINDER else DeckKind.DECK
+    val change: () -> Unit = {
+        onClose()
+        // The scanner's part pick mustn't come back with the deck from the binders.
+        if (container.decks.target.value == deck.id) container.decks.setTargetBoard(Board.MAIN)
+        container.inBackground(context, "Couldn't move ${deck.name}") { container.scans.setDeckKind(deck.id, to) }
+    }
+    // Null while counting; -1 when the count failed: asked anyway.
+    val inParts by produceState<Int?>(null, deck.id) {
+        value = if (deck.hasParts) bestEffort { container.decks.cardsInParts(deck.id) } ?: -1 else 0
+    }
+    val n = inParts ?: return
+    if (n == 0) {
+        LaunchedEffect(Unit) { change() }
+        return
+    }
+    val joining = if (n > 0) "${count(n, "card")} from them ${if (n == 1) "joins" else "join"}" else "their cards join"
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Move ${deck.name} to Binders?") },
+        text = { Text("A binder has no sideboard, maybe or commander: $joining the rest.") },
+        confirmButton = { TextButton(onClick = change) { Text("Move") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/**
+ * The deck or binder [deckId] as stored; null for Unsorted and while it loads, never the row of
+ * the one before when [deckId] changes (a card just moved into a binder still showed its deck's
+ * part toggle).
+ */
+@Composable
+fun rememberDeck(deckId: Long?): DeckEntity? {
+    val container = rememberContainer()
+    val flow = remember(deckId) { deckId?.let(container.decks::observe) ?: flowOf(null) }
+    val deck by flow.collectAsStateWithLifecycle(initialValue = null)
+    return deck?.takeIf { it.id == deckId }
 }
 
 /**
@@ -177,9 +237,9 @@ fun DeleteDeckDialog(deck: DeckEntity, cards: Int, onClose: () -> Unit, onDelete
     val container = rememberContainer()
     CardsGoneDialog(
         title = "Delete ${deck.name}?",
-        text = if (cards == 0) "The deck is empty." else "Its ${count(cards, "card")} are deleted with it.",
+        text = if (cards == 0) "The ${deck.deckKind.noun} is empty." else "Its ${count(cards, "card")} ${if (cards == 1) "is" else "are"} deleted with it.",
         confirm = "Delete",
-        failure = "Couldn't delete the deck",
+        failure = "Couldn't delete the ${deck.deckKind.noun}",
         onClose = onClose,
         onDone = onDeleted,
     ) { container.decks.delete(deck.id) }
@@ -191,7 +251,7 @@ fun EmptyUnsortedDialog(cards: Int, onClose: () -> Unit) {
     val container = rememberContainer()
     CardsGoneDialog(
         title = "Empty Unsorted?",
-        text = "Its ${count(cards, "card")} are deleted, with their photos.",
+        text = "Its ${count(cards, "card")} ${if (cards == 1) "is" else "are"} deleted, with ${if (cards == 1) "its photo" else "their photos"}.",
         confirm = "Empty",
         failure = "Couldn't empty Unsorted",
         onClose = onClose,
@@ -229,16 +289,17 @@ private fun CardsGoneDialog(
 }
 
 /**
- * Picks a deck: Unsorted, one of the decks, or a new one named here ([onNewDeck] gets the
- * name). [anchor] draws what opens it, given the current deck's name (null while the decks
- * load) and the opener. [onOpenChange] tells when the menu or the name dialog is up;
- * [onDecksLoaded] gets each list read (a caller can drop a deck id that is gone).
+ * Picks a deck or a binder: Unsorted, one of the decks or binders, or a new one named here
+ * ([onNewDeck] gets the name and what it is). [anchor] draws what opens it, given the current
+ * one's name (null while the decks load) and the opener. [onOpenChange] tells when the menu or
+ * the name dialog is up; [onDecksLoaded] gets each list read (a caller can drop a deck id that
+ * is gone).
  */
 @Composable
 fun DeckPicker(
     current: Long?,
     onPick: (Long?) -> Unit,
-    onNewDeck: (String) -> Unit,
+    onNewDeck: (String, DeckKind) -> Unit,
     onOpenChange: (Boolean) -> Unit = {},
     onDecksLoaded: (List<DeckEntity>) -> Unit = {},
     anchor: @Composable (name: String?, open: () -> Unit) -> Unit,
@@ -247,8 +308,8 @@ fun DeckPicker(
     val decksFlow = remember { container.decks.observeAll() }
     val decks by decksFlow.collectAsStateWithLifecycle(initialValue = null)
     var menu by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    val open = menu || naming
+    var naming by remember { mutableStateOf<DeckKind?>(null) }
+    val open = menu || naming != null
     LaunchedEffect(open) { onOpenChange(open) }
     LaunchedEffect(decks) { decks?.let(onDecksLoaded) }
     DisposableEffect(Unit) { onDispose { onOpenChange(false) } }
@@ -260,25 +321,44 @@ fun DeckPicker(
             decks = decks.orEmpty(),
             current = current,
             onPick = { menu = false; onPick(it) },
-            onNewDeck = { menu = false; naming = true },
+            onNewDeck = { menu = false; naming = it },
             onDismiss = { menu = false },
         )
     }
-    if (naming) {
-        DeckNameDialog("New deck", "", "Create", onConfirm = { naming = false; onNewDeck(it) }, onDismiss = { naming = false })
+    naming?.let { kind ->
+        DeckNameDialog("New ${kind.noun}", "", "Create", onConfirm = { naming = null; onNewDeck(it, kind) }, onDismiss = { naming = null })
     }
 }
 
-/** Unsorted, the decks, and "New deck…"; [onPick] gets null for Unsorted. */
+/** Unsorted, the decks, the binders under their label, and "New deck…", "New binder…"; [onPick] gets null for Unsorted. */
 @Composable
-private fun DeckMenu(expanded: Boolean, decks: List<DeckEntity>, current: Long?, onPick: (Long?) -> Unit, onNewDeck: () -> Unit, onDismiss: () -> Unit) {
+private fun DeckMenu(
+    expanded: Boolean,
+    decks: List<DeckEntity>,
+    current: Long?,
+    onPick: (Long?) -> Unit,
+    onNewDeck: (DeckKind) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val (deckRows, binders) = decks.partition { it.hasParts }
+    val pick = @Composable { deck: DeckEntity ->
+        DropdownMenuItem(text = { Text(mark(deck.name, current == deck.id)) }, onClick = { onPick(deck.id) })
+    }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(text = { Text(mark("Unsorted", current == null)) }, onClick = { onPick(null) })
-        decks.forEach { deck ->
-            DropdownMenuItem(text = { Text(mark(deck.name, current == deck.id)) }, onClick = { onPick(deck.id) })
+        deckRows.forEach { pick(it) }
+        if (binders.isNotEmpty()) {
+            HorizontalDivider()
+            Text(
+                DeckKind.BINDER.plural,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            binders.forEach { pick(it) }
         }
         HorizontalDivider()
-        DropdownMenuItem(text = { Text("New deck…") }, onClick = onNewDeck)
+        DeckKind.entries.forEach { kind -> DropdownMenuItem(text = { Text("New ${kind.noun}…") }, onClick = { onNewDeck(kind) }) }
     }
 }
 
@@ -334,9 +414,9 @@ fun SortBar(sort: DeckSort, onTap: (SortKey) -> Unit) {
  * A list's scroll position for [order]: a new order starts at its top (the list would otherwise
  * follow the row it showed to wherever it sorts, then jump), coming back to the screen in the same
  * order keeps the place. The order is in the saved key: one changed elsewhere meanwhile starts at
- * the top too.
+ * the top too. [of] tells lists on one screen apart (the decks list's decks and binders).
  */
 @Composable
-fun rememberOrderListState(order: DeckSort): LazyListState =
-    rememberSaveable(order, saver = LazyListState.Saver, key = "list in $order") { LazyListState() }
+fun rememberOrderListState(order: DeckSort, of: Any? = null): LazyListState =
+    rememberSaveable(order, of, saver = LazyListState.Saver, key = "list of $of in $order") { LazyListState() }
 

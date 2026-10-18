@@ -84,15 +84,9 @@ class ScanRepository(
             source = source.name,
             photoPath = file.absolutePath,
             ocrText = reading.ocrText + found.zoomNote + note,
-        ).withMatch(found).shownIn(shown).copy(starLines = StarLine.joinAll(starLines), deckId = deckId, board = board.name)
+        ).withMatch(found).shownIn(shown).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
         try {
-            return try {
-                dao.insert(scan)
-            } catch (e: SQLiteConstraintException) {
-                // The deck was deleted while the card resolved: keep the card, in Unsorted.
-                if (deckId == null) throw e
-                dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
-            }
+            return insertInto(scan, deckId, board)
         } catch (e: SQLiteException) {
             withContext(Dispatchers.IO) { file.delete() }
             throw e
@@ -107,11 +101,18 @@ class ScanRepository(
         val method = if (printingPicked) Method.SEARCH else Method.SEARCH_DEFAULT
         val scan = ScanEntity(createdAt = System.currentTimeMillis(), source = ScanSource.SEARCH.name, photoPath = "", ocrText = "")
             .withMatch(Resolution.Found(card, method, nameAgrees = null))
-            .copy(deckId = deckId, board = board.name)
-        return try {
-            dao.insert(scan)
+            .copy(deckId = deckId)
+        return insertInto(scan, deckId, board)
+    }
+
+    /**
+     * Under the lock, so a deck made a binder meanwhile ([setDeckKind]) can't get a card in a
+     * part. A deck deleted while the card resolved: the card is kept, in Unsorted.
+     */
+    private suspend fun insertInto(scan: ScanEntity, deckId: Long?, board: Board): Long = updates.withLock {
+        try {
+            dao.insert(scan.copy(board = partIn(deckId, board).name))
         } catch (e: SQLiteConstraintException) {
-            // The deck was deleted meanwhile: the card goes to Unsorted, as a scan's does.
             if (deckId == null) throw e
             dao.insert(scan.copy(deckId = null, board = Board.MAIN.name))
         }
@@ -227,7 +228,10 @@ class ScanRepository(
         finishPicks.trySend(FinishPick(id, null, onFailure))
     }
 
-    suspend fun setBoard(id: Long, board: Board) = updates.withLock { dao.setBoard(id, board.name) }
+    /** A card moved into a binder meanwhile stays main. */
+    suspend fun setBoard(id: Long, board: Board) = updates.withLock {
+        dao.get(id)?.let { dao.setBoard(id, partIn(it.deckId, board).name) }
+    }
 
     /**
      * A better photo of the scan's card, taken once it settled or by the user (a hand was on the
@@ -246,6 +250,21 @@ class ScanRepository(
     suspend fun emptyUnsorted() = withContext(NonCancellable) {
         val photos = updates.withLock { db.withTransaction { dao.photosInDeck(null).also { dao.deleteUnsorted() } } }
         withContext(Dispatchers.IO) { photos.flatMap(::scanFiles).forEach { it.delete() } }
+    }
+
+    /** [board] in a deck; main in Unsorted and in a binder, which have no parts. Called under the lock. */
+    private suspend fun partIn(deckId: Long?, board: Board): Board =
+        if (deckId == null || db.decks().get(deckId)?.hasParts == false) Board.MAIN else board
+
+    /**
+     * A deck made a binder or back. A binder has no parts, so its cards all go main (the user
+     * was asked); here rather than in [DeckRepository], since it changes scan rows.
+     */
+    suspend fun setDeckKind(deckId: Long, kind: DeckKind) = updates.withLock {
+        db.withTransaction {
+            db.decks().setKind(deckId, kind.name)
+            if (kind == DeckKind.BINDER) dao.allToMain(deckId)
+        }
     }
 
     /** [deckId] null = Unsorted. False when that deck was deleted meanwhile (the scan stays). */
@@ -390,7 +409,14 @@ class ScanRepository(
         // The deck looked up first, not a failed insert caught: inside a transaction that failure
         // would roll the whole restore back without a word.
         val deck = scan.deckId?.let { db.decks().get(it) }
-        dao.insert(if (deck == null) scan.copy(deckId = null, board = Board.MAIN.name) else scan)
+        dao.insert(
+            when {
+                deck == null -> scan.copy(deckId = null, board = Board.MAIN.name)
+                // Its deck became a binder meanwhile.
+                !deck.hasParts -> scan.copy(board = Board.MAIN.name)
+                else -> scan
+            },
+        )
         trash.delete(scan.id)
         Restored(deck?.name)
     }
