@@ -343,6 +343,7 @@ private fun DeckRow(
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                summary.deck?.let { deck -> FormatNote(deck, Modifier.weight(1f, fill = false)) }
             }
             MatchingCards(match.cards)
         }

@@ -46,6 +46,11 @@ data class ScryfallCard(
     val finishes: List<String> = emptyList(),
     /** Color letters ("W", "G"); lands count, since it covers the whole card. */
     @SerialName("color_identity") val colorIdentity: List<String> = emptyList(),
+    /** Format key to "legal", "not_legal", "banned" or "restricted". */
+    val legalities: Map<String, String> = emptyMap(),
+    /** Missing on reversible cards, which have them per face only. */
+    @SerialName("type_line") val typeLine: String? = null,
+    @SerialName("oracle_text") val oracleText: String? = null,
     /** When this copy came from Scryfall (decoded); a cached copy keeps its original time. */
     @Transient val fetchedAt: Long = System.currentTimeMillis(),
 ) {
@@ -69,7 +74,11 @@ data class ScryfallCard(
 }
 
 @Serializable
-data class CardFace(@SerialName("image_uris") val imageUris: ImageUris? = null)
+data class CardFace(
+    @SerialName("image_uris") val imageUris: ImageUris? = null,
+    @SerialName("type_line") val typeLine: String? = null,
+    @SerialName("oracle_text") val oracleText: String? = null,
+)
 
 @Serializable
 data class ImageUris(val small: String? = null, val normal: String? = null, val large: String? = null)

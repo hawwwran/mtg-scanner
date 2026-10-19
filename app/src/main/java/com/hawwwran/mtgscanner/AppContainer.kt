@@ -8,6 +8,7 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import com.hawwwran.mtgscanner.data.Backups
+import com.hawwwran.mtgscanner.data.CardRulesRepository
 import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ExchangeRates
 import com.hawwwran.mtgscanner.data.Pricing
@@ -57,12 +58,13 @@ class AppContainer(app: Application) {
         .addMigrations(
             ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5,
             ScanDatabase.MIGRATION_5_6, ScanDatabase.MIGRATION_6_7, ScanDatabase.MIGRATION_7_8, ScanDatabase.MIGRATION_8_9,
-            ScanDatabase.MIGRATION_9_10,
+            ScanDatabase.MIGRATION_9_10, ScanDatabase.MIGRATION_10_11,
         )
         .build()
     private val photoDir = File(app.filesDir, "scans")
     val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE), photoDir)
+    val cardRules = CardRulesRepository(db, visual.file, visual::awaitInitialized)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
     val rates = ExchangeRates(
         // The shared client's interceptor names it to Scryfall; the rates come from elsewhere.

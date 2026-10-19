@@ -27,7 +27,8 @@ current** (the user asked for it). Designs for bigger work go in `docs/plans/`.
 Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 is unsupported.
 
 - `./gradlew :app:testDebugUnitTest`: pure-JVM tests for the recognition logic (parser, name
-  matcher, voter, repeat guard, printing chooser, likely cards, stall watch).
+  matcher, voter, repeat guard, printing chooser, likely cards, stall watch) and the deck rules
+  (`CardRules`, `DeckValidator`).
 - `./gradlew :app:connectedDebugAndroidTest`, results in logcat (`adb logcat -d -s <TestClass>:I`):
   - `PhotoRecognitionTest`: real ML Kit OCR + Scryfall over `testdata/photos/*.jpg`
     (gitignored) against `testdata/expected.tsv`, full size and scaled to a 1440 px frame.
@@ -142,6 +143,15 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   screen (`ScanRepository.addCopies`: relative SQL, under the lock); elsewhere only a scan with
   several shows it. Counts, totals (`PriceTotals`, `DeckSummary`), decklists, the scanner's
   badge and backups count copies; a row's price is one copy's ("each").
+- Legality (`docs/plans/legality.md`): a deck's `format` (`Format`, null for none; binders and
+  Unsorted have none). Card rules come by name from the bundled card database's `cards` table
+  (Scryfall's legalities, type line, rules text; `build_db.py` copies them, `CardRules` reads
+  the facts) or from `card_rules`, Scryfall's answer kept on every add and refresh, which wins
+  when fetched after the bundle's build (`CardRulesRepository`, waiting for the startup install
+  of a newer bundle). The deck screen checks the deck against every format whenever it shows it
+  (`DeckValidator`, milliseconds): the format chip and picker, row marks, "⚠ N" (Problems only),
+  and `decks.formatProblems` for the decks list (`FORMAT_UNKNOWN`: nothing found, cards not
+  checked). Maybe cards get marks but never make a deck invalid.
 - Deck parts (`Board`: commander, main, side, maybe): a scan's `board`; the scanner adds to the
   target deck's part (`DeckRepository.destination()`, taken when a card is accepted; never
   commander, which only the detail screen sets, for any number of cards; moved to another deck
@@ -259,9 +269,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 10 (4: deck parts, 5: the `trash`
+  Scryfall has no EUR price for etched). Scan DB is version 11 (4: deck parts, 5: the `trash`
   table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`, 9: `decks.kind`,
-  10: `scans.copies`); Room schemas are exported
+  10: `scans.copies`, 11: `decks.format` and the `card_rules` table); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

@@ -478,14 +478,27 @@ fun rememberListSearch(initial: String? = null): ListSearch =
     rememberSaveable(saver = ListSearch.Saver) { ListSearch(!initial.isNullOrEmpty(), initial.orEmpty(), openedHere = false) }
 
 /**
- * Above a list: the sort chips when [sortable], the search toggle at the end, and while searching
- * the field under them ([hint] says what it finds). Back closes a search opened here before the screen.
+ * Above a list: the sort chips when [sortable], then [extra] (a deck's Problems only), the search
+ * toggle at the end, and while searching the field under them ([hint] says what it finds). Back
+ * closes a search opened here before the screen.
  */
 @Composable
-fun ListBar(sort: DeckSort, onSort: (SortKey) -> Unit, sortable: Boolean, search: ListSearch, hint: String) {
+fun ListBar(
+    sort: DeckSort,
+    onSort: (SortKey) -> Unit,
+    sortable: Boolean,
+    search: ListSearch,
+    hint: String,
+    extra: (@Composable () -> Unit)? = null,
+) {
     Column {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (sortable) SortChips(sort, onSort)
+            extra?.invoke()
             Spacer(Modifier.weight(1f))
             IconToggleButton(checked = search.open, onCheckedChange = { if (it) search.show() else search.close() }) {
                 // Not the magnifier: a deck's top bar has that for Add by name.

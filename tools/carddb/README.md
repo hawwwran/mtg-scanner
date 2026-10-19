@@ -26,7 +26,12 @@ takes a minute. Output in `out/`: `carddb.sqlite`, `carddb.sqlite.gz` and `manif
   OpenCV calls, so the bits are identical (checked by `HashParityTest` against
   `testdata/hash_golden.tsv`, written by `golden.py`).
 - `detect_card.py`: card outline candidates in a photo. Mirrored in `CardDetector.kt`.
-- `build_db.py`: the database builder.
+- `build_db.py`: the database builder. Besides the image hashes (`printings`) it writes a
+  `cards` table for deck legality (`docs/plans/legality.md`): one row per card name with
+  Scryfall's legalities (one letter per format, in `meta`'s `legality_formats` order), type
+  line and rules text, copied as they are; the app reads the rules from them (`CardRules.kt`).
+  Tokens, emblems, art cards and Jumpstart theme cards are left out; a name two cards share
+  (Un-set variants, planes) keeps the one legal in the most formats.
 - `eval_photos.py`: detection + matching on `testdata/photos/` against a database or the
   visual experiment's reference set, by picture alone and restricted to the card's name;
   `--negatives DIR` runs images without cards, to check the acceptance thresholds against

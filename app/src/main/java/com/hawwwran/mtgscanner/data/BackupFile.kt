@@ -43,7 +43,8 @@ data class Backup(
 /**
  * [key] ties scans to it within the file; ids are given anew on import. [inTotal] is missing in
  * files from before it: counted. [cover] is the cover photo's entry, "" for none. [kind] is a
- * [DeckKind] name; files from before binders hold decks.
+ * [DeckKind] name; files from before binders hold decks. [format] is the [Format] key it is
+ * checked against (null for none, and in files from before formats).
  */
 @Serializable
 data class BackupDeck(
@@ -53,6 +54,7 @@ data class BackupDeck(
     val inTotal: Boolean = true,
     val cover: String = "",
     val kind: String = DeckKind.DECK.name,
+    val format: String? = null,
 )
 
 /** A [ScanEntity] without its ids and file path: [deck] is a [BackupDeck.key] (null = Unsorted), [photo] the photo's entry ("" for none). */
@@ -122,7 +124,7 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String, hasParts: Boolean = de
 fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
     decks.mapIndexed { i, deck ->
         val cover = deck.coverPath?.let { photoEntry(File(it)) }.orEmpty()
-        deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal, cover, deck.kind)
+        deck.id to BackupDeck(i + 1, deck.name, deck.createdAt, deck.inTotal, cover, deck.kind, deck.format)
     }.toMap()
 
 /**

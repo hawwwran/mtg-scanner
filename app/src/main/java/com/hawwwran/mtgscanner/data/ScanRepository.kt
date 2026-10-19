@@ -85,12 +85,14 @@ class ScanRepository(
             photoPath = file.absolutePath,
             ocrText = reading.ocrText + found.zoomNote + note,
         ).withMatch(found).shownIn(shown).copy(starLines = StarLine.joinAll(starLines), deckId = deckId)
-        try {
-            return insertInto(scan, deckId, board)
+        val id = try {
+            insertInto(scan, deckId, board)
         } catch (e: SQLiteException) {
             withContext(Dispatchers.IO) { file.delete() }
             throw e
         }
+        rememberRules(listOf(found.card))
+        return id
     }
 
     /**
@@ -102,7 +104,19 @@ class ScanRepository(
         val scan = ScanEntity(createdAt = System.currentTimeMillis(), source = ScanSource.SEARCH.name, photoPath = "", ocrText = "")
             .withMatch(Resolution.Found(card, method, nameAgrees = null))
             .copy(deckId = deckId)
-        return insertInto(scan, deckId, board)
+        return insertInto(scan, deckId, board).also { rememberRules(listOf(card)) }
+    }
+
+    /**
+     * Best effort: the card rules in a Scryfall answer that just went into a scan, newer than the
+     * bundled card database's (CardRulesRepository). A failure only leaves the older ones.
+     */
+    private suspend fun rememberRules(cards: List<ScryfallCard>) {
+        try {
+            db.cardRules().put(cards.map { it.rulesRow() })
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "Card rules not kept", e)
+        }
     }
 
     /**
@@ -141,6 +155,7 @@ class ScanRepository(
             starLines = StarLine.merged(scan.starLines, starLines),
         )
         dao.update(upgraded)
+        rememberRules(listOf(found.card))
         UpgradeResult.UPGRADED
     }
 
@@ -174,6 +189,7 @@ class ScanRepository(
                     ?.let { scan.withMatch(Resolution.Found(it.card, Method.MANUAL, null)).copy(method = scan.method, nameAgrees = scan.nameAgrees) }
                     ?: scan
                 dao.update(updated.copy(lang = lang, imageUrl = match?.imageUrl ?: updated.imageUrl, ocrText = scan.ocrText + note))
+                match?.let { rememberRules(listOf(it.card)) }
             }
         }
     }
@@ -191,6 +207,7 @@ class ScanRepository(
             val nameAgrees = if (!otherCard) scan.nameAgrees else if (scan.nameAgrees == true) false else null
             val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees)).shownIn(printing)
             dao.update(updated.copy(ocrText = scan.ocrText + note))
+            rememberRules(listOf(card))
         }
     }
 
@@ -281,8 +298,9 @@ class ScanRepository(
     }
 
     /**
-     * Today's prices for these printings, on every scan of them; a batch is kept even if a later
-     * one fails (that throws). Returns how many printings got prices.
+     * Today's prices for these printings, on every scan of them, and the cards' rules (legality)
+     * as Scryfall gives them today; a batch is kept even if a later one fails (that throws).
+     * Returns how many printings got prices.
      */
     suspend fun refreshPrices(scryfallIds: Collection<String>): Int {
         var refreshed = 0
@@ -295,6 +313,8 @@ class ScanRepository(
                     }
                 }
             }
+            // Apart from the prices: a failure here mustn't take the batch's prices with it.
+            rememberRules(cards)
             refreshed += cards.size
         }
         return refreshed
@@ -312,6 +332,7 @@ class ScanRepository(
             freshCards(ids).collect { cards ->
                 updates.withLock {
                     db.withTransaction { cards.forEach { dao.setColorIdentity(it.id, wubrg(it.colorIdentity)) } }
+                    rememberRules(cards)
                 }
             }
         } catch (e: IOException) {

@@ -51,19 +51,20 @@ import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.Finish
+import com.hawwwran.mtgscanner.data.Money
+import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
-import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.Method
 import com.hawwwran.mtgscanner.ui.compare.ScanVsOriginalDialog
 import com.hawwwran.mtgscanner.ui.decks.BoardToggle
+import com.hawwwran.mtgscanner.ui.decks.CardLegality
 import com.hawwwran.mtgscanner.ui.decks.CopiesStepper
+import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.decks.rememberCopiesShown
 import com.hawwwran.mtgscanner.ui.decks.rememberDeck
-import com.hawwwran.mtgscanner.ui.decks.DeckPicker
-import com.hawwwran.mtgscanner.data.Money
-import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.ui.formatPriceAge
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
@@ -173,6 +174,7 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
                     container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
                 }, boards = Board.entries)
+                CardLegality(s, deck)
             }
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)

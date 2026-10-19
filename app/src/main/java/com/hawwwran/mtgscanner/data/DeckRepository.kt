@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.DeckCard
 import com.hawwwran.mtgscanner.data.db.DeckEntity
+import com.hawwwran.mtgscanner.data.db.FORMAT_UNKNOWN
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +189,12 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
 
     suspend fun setInTotal(id: Long, inTotal: Boolean) = decks.setInTotal(id, inTotal)
 
+    /** The format the deck is checked against; null for none. */
+    suspend fun setFormat(id: Long, format: Format?) = decks.setFormat(id, format?.key)
+
+    /** What the deck screen found for the deck in its format, for the decks list to show. */
+    suspend fun setFormatCheck(id: Long, check: Validation) = decks.setFormatCheck(id, check.format.key, check.stored, System.currentTimeMillis())
+
     /** Cards outside the main deck: the commander, sideboard and maybe parts. */
     suspend fun cardsInParts(id: Long): Int = scans.countInParts(id)
 
@@ -226,6 +233,9 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
         const val BOARD_KEY = "target_board"
     }
 }
+
+/** A check as [DeckEntity.formatProblems] keeps it. */
+val Validation.stored: Int get() = if (isUnknown) FORMAT_UNKNOWN else problemCount
 
 /** A cover's long side: seen as a thumbnail; a scan's photo is bigger for OCR's sake. */
 const val MAX_COVER_SIDE = 1200

@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,13 +62,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.hawwwran.mtgscanner.data.Board
+import com.hawwwran.mtgscanner.data.CardProblem
+import com.hawwwran.mtgscanner.data.DeckChecks
 import com.hawwwran.mtgscanner.data.Finish
+import com.hawwwran.mtgscanner.data.Format
 import com.hawwwran.mtgscanner.data.PriceTotals
+import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.methodEnum
 import com.hawwwran.mtgscanner.data.priceNote
 import com.hawwwran.mtgscanner.data.sortScans
+import com.hawwwran.mtgscanner.data.stored
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
 import com.hawwwran.mtgscanner.ui.formatPriceAge
@@ -84,8 +90,9 @@ import kotlinx.coroutines.launch
 /**
  * The cards of one deck or binder ([deckId] null = Unsorted, scans in neither), one row per
  * physical card (or a binder pocket's copies of one), in the order the sort bar picks; the search
- * keeps the cards whose name matches ([search] open with that text). A card swiped away is
- * deleted with an Undo offer.
+ * keeps the cards whose name matches ([search] open with that text). A deck is checked against
+ * every format whenever it is shown (`docs/plans/legality.md`): its own format's result under the
+ * title, the cards breaking it marked. A card swiped away is deleted with an Undo offer.
  * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -118,8 +125,26 @@ fun DeckScreen(
     val totals = remember(scans, pricing) { PriceTotals(scans, pricing::of) }
     val cardSearch = rememberListSearch(search)
     val query = cardSearch.query
+    // Binders and Unsorted have no format.
+    val isDeck = deck?.hasParts == true
+    val checks by produceState<DeckChecks?>(null, loaded, isDeck) {
+        value = loaded?.takeIf { isDeck }?.let { container.cardRules.check(it) }
+    }
+    val format = Format.of(deck?.format)
+    val check = format?.let { checks?.results?.get(it) }
+    val problems = check?.marks.orEmpty()
+    var problemsOnly by rememberSaveable { mutableStateOf(false) }
+    // Off by itself once nothing is marked any more.
+    val onlyProblems = problemsOnly && problems.isNotEmpty()
     // Indices into scans (totals keeps its prices by the same index), each with where its name matched.
-    val shown = remember(scans, query) { scans.indices.mapNotNull { i -> query.match(scans[i].name)?.let { i to it } } }
+    val shown = remember(scans, query, onlyProblems, problems) {
+        scans.indices.mapNotNull { i -> if (onlyProblems && scans[i].id !in problems) null else query.match(scans[i].name)?.let { i to it } }
+    }
+    // What the decks list shows for the deck: this check, kept.
+    LaunchedEffect(check) {
+        val d = deck ?: return@LaunchedEffect
+        if (check != null && d.formatProblems != check.stored) bestEffort { decks.setFormatCheck(d.id, check) }
+    }
     val now by rememberNow()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -152,6 +177,7 @@ fun DeckScreen(
     var deleting by remember { mutableStateOf(false) }
     var emptying by remember { mutableStateOf(false) }
     var changingKind by remember { mutableStateOf(false) }
+    var pickingFormat by remember { mutableStateOf(false) }
     val noun = deck?.deckKind?.noun ?: "deck"
 
     Scaffold(
@@ -187,9 +213,11 @@ fun DeckScreen(
                                 scope.launch {
                                     val n = done.await()
                                     refreshing = false
-                                    if (n != null) snackbar.showSnackbar("Prices updated (${count(n, "printing")})")
+                                    if (n != null) snackbar.showSnackbar("${if (isDeck) "Prices and legality" else "Prices"} updated (${count(n, "printing")})")
                                 }
-                            }, enabled = scans.isNotEmpty()) { Icon(Icons.Default.Refresh, contentDescription = "Refresh prices") }
+                            }, enabled = scans.isNotEmpty()) {
+                                Icon(Icons.Default.Refresh, contentDescription = if (isDeck) "Refresh prices and legality" else "Refresh prices")
+                            }
                         }
                         IconButton(onClick = { addingByName = true }) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
                         IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this $noun") }
@@ -214,8 +242,20 @@ fun DeckScreen(
                         }
                     },
                 )
-                if (scans.size > 1 || cardSearch.open) {
-                    ListBar(sort, onSort = { decks.setSort(sort.tapped(it)) }, sortable = scans.size > 1, search = cardSearch, hint = "Card name")
+                if (isDeck) FormatBar(format, checks, onOpen = { pickingFormat = true })
+                if (scans.size > 1 || cardSearch.open || problems.isNotEmpty()) {
+                    ListBar(
+                        sort,
+                        onSort = { decks.setSort(sort.tapped(it)) },
+                        sortable = scans.size > 1,
+                        search = cardSearch,
+                        hint = "Card name",
+                        extra = if (problems.isNotEmpty()) {
+                            { ProblemsChip(problems.size, onlyProblems, onToggle = { problemsOnly = !onlyProblems }) }
+                        } else {
+                            null
+                        },
+                    )
                 }
             }
         },
@@ -248,6 +288,7 @@ fun DeckScreen(
                             ScanRow(
                                 scan,
                                 marks,
+                                problems[scan.id].orEmpty(),
                                 totals.owned[i],
                                 totals.prices[i]?.let(pricing::format),
                                 now,
@@ -269,10 +310,24 @@ fun DeckScreen(
     if (changingKind && current != null) {
         ChangeKindDialog(current, onClose = { changingKind = false })
     }
+    if (pickingFormat && current != null) {
+        FormatSheet(format, checks, now, onPick = { picked ->
+            pickingFormat = false
+            container.inBackground(context, "Couldn't set the format") { decks.setFormat(current.id, picked) }
+        }, onDismiss = { pickingFormat = false })
+    }
 }
 
 @Composable
-private fun ScanRow(scan: ScanEntity, marks: List<IntRange>, finish: Finish, price: String?, now: Long, onClick: () -> Unit) {
+private fun ScanRow(
+    scan: ScanEntity,
+    marks: List<IntRange>,
+    problems: List<CardProblem>,
+    finish: Finish,
+    price: String?,
+    now: Long,
+    onClick: () -> Unit,
+) {
     val crops = rememberContainer().crops
     // The card cut out of the photo, made while the row is shown and kept; the photo meanwhile.
     // None for a card added by name.
@@ -321,6 +376,15 @@ private fun ScanRow(scan: ScanEntity, marks: List<IntRange>, finish: Finish, pri
                 method?.byPicture == true ->
                     Text("Printing matched by picture", style = MaterialTheme.typography.bodySmall)
                 else -> Text("Printing unverified", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (problems.isNotEmpty()) {
+                Text(
+                    problems.joinToString(" · ") { it.text },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Column(horizontalAlignment = Alignment.End) {

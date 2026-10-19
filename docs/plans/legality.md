@@ -15,7 +15,8 @@ Their answers to the first draft's questions, same day (and the overlay, under F
 - Legality should come from the card database bundled with the app, validated whenever a deck
   is opened.
 
-Status: plan only, nothing built.
+Status (2026-10-19): steps 1-5 done (built, 240 unit tests, checked on the phone; see STATUS.md);
+the later formats are asked.
 
 ## Size
 
@@ -27,19 +28,20 @@ picker and the decks list. The constructed formats are simple; Commander is most
 ## Card data: the bundled card database
 
 `tools/carddb/build_db.py` already reads Scryfall's `default_cards` bulk file, which has every
-card's legality, type line, oracle text and keywords, but keeps only what image matching needs
+card's legality, type line and oracle text, but keeps only what image matching needs
 (id, name, set, number, language, hashes). It gets a second table, one row per card name (the
 English name scans store; Scryfall's names are unique per card, which the script checks). Tokens,
 emblems and art cards are left out: no deck format allows them, and a token can share a real
 card's name:
 
-    cards(name TEXT PRIMARY KEY, legalities TEXT, type_line TEXT, oracle_text TEXT, keywords TEXT)
+    cards(name TEXT PRIMARY KEY, legalities TEXT, type_line TEXT, oracle_text TEXT)
 
 - `legalities`: one letter per format (`l` legal, `n` not legal, `b` banned, `r` restricted) in
   an order the `meta` table lists, every format Scryfall has, so a format added later needs no
   rebuild. About 20 bytes a card.
-- `type_line`, `oracle_text` (a double-faced card's faces joined), `keywords` (Scryfall's list):
-  copied as they are.
+- `type_line`, `oracle_text` (a double-faced card's faces joined): copied as they are.
+  Scryfall's `keywords` list isn't kept: it calls every partner variant "Partner" and spells
+  "Choose a background" in lowercase, so the rules text is the source.
 
 The script copies, it doesn't interpret. The app reads the facts the rules need from these
 fields in one place (`CardRules`, Kotlin, unit-tested), the same way for the bundle and for
@@ -49,12 +51,15 @@ Scryfall's answers (Freshness below):
 - deck limit: "A deck can have any number of cards named ..." (Relentless Rats, Persistent
   Petitioners, ...), "up to seven" (Seven Dwarves), "up to nine" (Nazgûl);
 - can be a commander: a legendary creature, or "can be your commander" in the text; a Background;
-- pairing: the keywords Partner, Partner with (and the name it names), Friends forever, Choose a
-  Background, Doctor's companion; a Time Lord Doctor by type line.
+- pairing, from the rules text's line (the 2026-10-19 cards): Partner; Partner with <name>;
+  Partner—<group> (Friends forever, Character select, Survivors, Father & son: only within the
+  group); Choose a Background with a Background; Doctor's companion with the Doctor (a legendary
+  creature that is a Time Lord Doctor and nothing else).
+- deck limit also covers "A deck can have only one card named ..." (Once More with Feeling).
 
-Color identity is the scan's own (stored and backfilled already). About 32,000 cards; the rules
-text is most of the size: about 6 MB more on the phone, 2-3 MB more in the APK (assets are
-compressed). One row per card is enough: Scryfall gives legality per card, the same for every
+Color identity is the scan's own (stored and backfilled already). 34,257 cards (2026-10-19); the
+rules text is most of the size: the card database grew from 15.9 to 24.4 MB (15.6 MB compressed
+in the APK). One row per card is enough: Scryfall gives legality per card, the same for every
 paper printing.
 
 The app reads it next to `VisualDatabase` (same file; a lookup by names, one query per deck). An
@@ -143,8 +148,8 @@ Commander:
 - Every card's color identity within the commanders' combined one. An unknown identity is
   unknown, not a problem.
 - No card `banned` or `not_legal` in Commander.
-- Sideboard: Commander has none. Each card there is marked ("Sideboard in Commander") and the
-  deck has the problem "3 cards in the sideboard"; Maybe is the place for candidates.
+- Sideboard: Commander has none. Each card there is marked ("Sideboard in Commander"), counted
+  once (not also as a deck problem); Maybe is the place for candidates.
 
 Companions, the Commander brackets and "game changers" are out of scope.
 
@@ -179,7 +184,9 @@ Companions, the Commander brackets and "game changers" are out of scope.
 ## Order of work
 
 1. Build script: the `cards` table, a rebuild (the image cache makes it a rerun, not a full
-   download of the images), check the size.
+   download of the images), check the size. Done 2026-10-19: names shared by two cards (Un-set
+   variants, planes, Jumpstart's theme cards "Inferno", "Blink") keep the card legal in the most
+   formats, theme cards (`front_card`) are left out.
 2. `CardRules` and `DeckValidator` with unit tests: the facts from real cards' text, constructed
    limits, restricted, basics and own deck limits, commander count and pairs, color identity,
    sideboard in Commander, missing rules.
@@ -208,7 +215,10 @@ the format list plus its own rules in `DeckValidator`, on the same card data:
 - Pauper Commander (`paupercommander`): 100 cards, commons, and an uncommon creature as the
   commander. "Uncommon" means printed at uncommon in any printing: the build script adds a flag
   for it from the bulk file (every printing is there).
-- Old School (`oldschool`): 60 cards, 4 copies, the restricted list; Scryfall has the legality.
+- Old School (`oldschool`): 60 cards, 4 copies, the restricted list. The one format whose
+  legality goes by printing (only the 1993-94 printings; a Forest from Bloomburrow isn't), so the
+  card table's per-name letter can't decide it: the validator needs the scan's own printing's,
+  from Scryfall (the overlay keyed by printing for this format) or a list of legal sets.
 
 None changes the decks or the scans: the format key is a string, and `legalities` already
 carries every format Scryfall lists. Pauper Commander's uncommon flag is one more column in

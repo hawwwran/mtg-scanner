@@ -11,6 +11,10 @@ fun formatPriceAge(at: Long, now: Long = System.currentTimeMillis()): String =
 fun formatOldestPrice(at: Long, now: Long = System.currentTimeMillis()): String =
     age(at, now)?.let { if (it == NOW) "prices now" else "prices up to $it old" } ?: "prices since ${formatDate(at)}"
 
+/** How old a deck's card rules are: "legality as of now", "... as of 3 d ago", "... as of <date>". */
+fun formatLegalityAge(at: Long, now: Long = System.currentTimeMillis()): String =
+    "legality as of " + (age(at, now)?.let { if (it == NOW) it else "$it ago" } ?: formatDate(at))
+
 /** "12 min", "3 h", "2 d"; [NOW] under a minute, null from a week on. */
 private fun age(at: Long, now: Long): String? {
     val minutes = (now - at) / 60_000

@@ -11,6 +11,10 @@
 4. Writes out/carddb.sqlite, plus out/carddb.sqlite.gz + out/manifest.json for a future
    download server and out/app-assets/carddb/ for bundling into the app.
 
+The same database holds a `cards` table for deck legality (docs/plans/legality.md): one row per
+card name with Scryfall's legalities, type line and rules text, copied as they are.
+The app reads the rules from them (CardRules.kt), the same way as from Scryfall's API answers.
+
 Images come from cards.scryfall.io, which is not subject to the API's 10 requests/s limit;
 still, downloads run on a few threads only, with a descriptive User-Agent.
 """
@@ -42,6 +46,10 @@ OUT = HERE / "out"
 USER_AGENT = "MtgScanner-carddb/0.1 (com.hawwwran.mtgscanner)"
 BULK_INDEX = "https://api.scryfall.com/bulk-data/default-cards"
 SKIP_IMAGE_STATUS = {"missing", "placeholder"}
+# No deck format allows these, and they can share a real card's name (Jumpstart's theme cards
+# "Inferno", "Blink").
+NOT_DECK_CARDS = {"token", "double_faced_token", "emblem", "art_series", "front_card"}
+LEGALITY = {"legal": "l", "not_legal": "n", "banned": "b", "restricted": "r"}
 
 
 def http_get(url: str, accept: str = "*/*", attempts: int = 5) -> bytes:
@@ -84,15 +92,21 @@ def faces(card: dict) -> list[tuple[int, str]]:
             if f.get("image_uris", {}).get("normal")]
 
 
-def read_entries(bulk: Path) -> list[dict]:
+def read_bulk(bulk: Path) -> tuple[list[dict], dict[str, dict]]:
+    """The image entries of every paper printing, and the deck rules of every paper card by name."""
     entries = []
+    cards = {}
     with gzip.open(bulk, "rt", encoding="utf-8") as f:
         for line in f:
             line = line.strip().rstrip(",")
             if not line.startswith("{"):
                 continue
             card = json.loads(line)
-            if "paper" not in card.get("games", []) or card.get("image_status") in SKIP_IMAGE_STATUS:
+            if "paper" not in card.get("games", []):
+                continue
+            if card.get("layout") not in NOT_DECK_CARDS:
+                add_rules(cards, card)
+            if card.get("image_status") in SKIP_IMAGE_STATUS:
                 continue
             for face, url in faces(card):
                 stamp = urlparse(url).query or "0"
@@ -101,7 +115,29 @@ def read_entries(bulk: Path) -> list[dict]:
                     "cn": card["collector_number"], "lang": card["lang"], "url": url,
                     "file": f"{card['id']}-{face}-{stamp}.jpg",
                 })
-    return entries
+    return entries, cards
+
+
+def add_rules(cards: dict[str, dict], card: dict) -> None:
+    """
+    The card's rules under its name. Of printings that differ, the one legal in the most formats
+    is kept: a name can belong to two cards (an Un-set card or a plane next to a real one), and
+    Old School's legality goes by printing (no other format's does, checked on the 2026-10-14
+    bulk file).
+    """
+    legalities = card.get("legalities", {})
+    score = sum(v in ("legal", "restricted") for v in legalities.values())
+    kept = cards.get(card["name"])
+    if kept is not None and kept["score"] >= score:
+        return
+    card_faces = card.get("card_faces", [])
+    cards[card["name"]] = {
+        "score": score,
+        "legalities": legalities,
+        # Reversible cards have them only per face.
+        "type_line": card.get("type_line") or " // ".join(f.get("type_line", "") for f in card_faces),
+        "oracle_text": card.get("oracle_text") or "\n//\n".join(f.get("oracle_text", "") for f in card_faces),
+    }
 
 
 def download(entry: dict) -> str | None:
@@ -148,7 +184,7 @@ def hash_all(files: list[str], workers: int) -> dict[str, tuple[bytes, bytes]]:
     return known
 
 
-def write_db(entries: list[dict], hashes: dict, bulk_updated: str) -> Path:
+def write_db(entries: list[dict], hashes: dict, cards: dict[str, dict], bulk_updated: str) -> Path:
     OUT.mkdir(exist_ok=True)
     path = OUT / "carddb.sqlite"
     tmp = path.with_suffix(".tmp")
@@ -162,13 +198,23 @@ def write_db(entries: list[dict], hashes: dict, bulk_updated: str) -> Path:
             full_hash BLOB NOT NULL, art_hash BLOB NOT NULL,
             PRIMARY KEY (id, face)
         ) WITHOUT ROWID;
+        CREATE TABLE cards (
+            name TEXT PRIMARY KEY, legalities TEXT NOT NULL, type_line TEXT NOT NULL, oracle_text TEXT NOT NULL
+        ) WITHOUT ROWID;
     """)
     rows = [(e["id"], e["face"], e["name"], e["set"], e["cn"], e["lang"], *hashes[e["file"]])
             for e in entries if e["file"] in hashes]
     db.executemany("INSERT INTO printings VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    # One letter per format, in the order meta's legality_formats lists them.
+    formats = sorted({f for c in cards.values() for f in c["legalities"]})
+    db.executemany("INSERT INTO cards VALUES (?, ?, ?, ?)", [
+        (name, "".join(LEGALITY.get(c["legalities"].get(f), "n") for f in formats), c["type_line"], c["oracle_text"])
+        for name, c in cards.items()
+    ])
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = {"hash_version": str(cardhash.HASH_VERSION), "built_at": built,
-            "bulk_updated_at": bulk_updated, "count": str(len(rows))}
+            "bulk_updated_at": bulk_updated, "count": str(len(rows)),
+            "legality_formats": ",".join(formats), "cards": str(len(cards))}
     db.executemany("INSERT INTO meta VALUES (?, ?)", meta.items())
     db.commit()
     db.execute("VACUUM")
@@ -201,10 +247,10 @@ def main() -> None:
 
     IMG.mkdir(parents=True, exist_ok=True)
     bulk, updated = fetch_bulk()
-    entries = read_entries(bulk)
+    entries, cards = read_bulk(bulk)
     if args.limit:
         entries = entries[: args.limit]
-    print(f"{len(entries)} card faces from {bulk.name}", flush=True)
+    print(f"{len(entries)} card faces, {len(cards)} cards from {bulk.name}", flush=True)
 
     missing = [e for e in entries if not (IMG / e["file"]).exists()]
     print(f"downloading {len(missing)} images on {args.workers} threads", flush=True)
@@ -223,7 +269,7 @@ def main() -> None:
 
     present = [e["file"] for e in entries if (IMG / e["file"]).exists()]
     hashes = hash_all(present, args.hash_workers)
-    path = write_db(entries, hashes, updated)
+    path = write_db(entries, hashes, cards, updated)
     print(f"wrote {path} ({path.stat().st_size / 1e6:.1f} MB), "
           f"{len(failures)} download failures", flush=True)
 

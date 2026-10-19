@@ -7,6 +7,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
@@ -21,6 +22,9 @@ import kotlinx.coroutines.flow.Flow
  * A named group of scans: a deck or a binder ([kind], a [DeckKind] name). Deleting it deletes its
  * scans. [inTotal]: its price counts in the sum over all decks (not a deck of printed proxies).
  * [coverPath]: the user's photo of the deck (its box), next to the scans' photos; null for none.
+ * [format]: the [com.hawwwran.mtgscanner.data.Format] key it is checked against, null for none;
+ * [formatProblems] what the deck screen found then (at [formatCheckedAt]; [FORMAT_UNKNOWN]: no
+ * problem, but not every card could be checked), shown in the decks list; null before a check.
  */
 @Entity(tableName = "decks")
 data class DeckEntity(
@@ -30,12 +34,18 @@ data class DeckEntity(
     @ColumnInfo(defaultValue = "1") val inTotal: Boolean = true,
     val coverPath: String? = null,
     @ColumnInfo(defaultValue = "DECK") val kind: String = DeckKind.DECK.name,
+    val format: String? = null,
+    val formatProblems: Int? = null,
+    val formatCheckedAt: Long? = null,
 ) {
     val deckKind: DeckKind get() = DeckKind.of(kind)
 
     /** A deck has parts; a binder's cards are all main. */
     val hasParts: Boolean get() = deckKind == DeckKind.DECK
 }
+
+/** [DeckEntity.formatProblems] of a deck with no problem found but cards not checked. */
+const val FORMAT_UNKNOWN = -1
 
 /**
  * One recognised card: the user's photo, what Scryfall matched, and how. Each scan is one
@@ -273,6 +283,14 @@ interface DeckDao {
     @Query("UPDATE decks SET coverPath = :coverPath WHERE id = :id")
     suspend fun setCover(id: Long, coverPath: String?)
 
+    /** The last check's result goes with the old format. */
+    @Query("UPDATE decks SET format = :format, formatProblems = NULL, formatCheckedAt = NULL WHERE id = :id")
+    suspend fun setFormat(id: Long, format: String?)
+
+    /** Only for the format checked: one picked meanwhile keeps its own (none yet). */
+    @Query("UPDATE decks SET formatProblems = :problems, formatCheckedAt = :at WHERE id = :id AND format = :format")
+    suspend fun setFormatCheck(id: Long, format: String, problems: Int, at: Long)
+
     @Query("SELECT coverPath FROM decks WHERE coverPath IS NOT NULL")
     suspend fun coverPaths(): List<String>
 
@@ -295,13 +313,39 @@ interface DeckDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class], version = 10)
+/**
+ * A card's deck rules as Scryfall last gave them to the app (a refresh, an add), kept by name
+ * like the bundled card database's `cards` table, and taking its place when newer
+ * ([com.hawwwran.mtgscanner.data.CardRulesRepository]). [legalities]: "format:letter" pairs, the
+ * letters the card database uses.
+ */
+@Entity(tableName = "card_rules")
+data class CardRulesEntity(
+    @PrimaryKey val name: String,
+    val legalities: String,
+    val typeLine: String,
+    val oracleText: String,
+    val fetchedAt: Long,
+)
+
+@Dao
+interface CardRulesDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(rules: List<CardRulesEntity>)
+
+    @Query("SELECT * FROM card_rules WHERE name IN (:names)")
+    suspend fun get(names: List<String>): List<CardRulesEntity>
+}
+
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class, CardRulesEntity::class], version = 11)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
     abstract fun decks(): DeckDao
 
     abstract fun trash(): TrashDao
+
+    abstract fun cardRules(): CardRulesDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -369,6 +413,19 @@ abstract class ScanDatabase : RoomDatabase() {
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE scans ADD COLUMN copies INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /** Deck formats (none so far) and the card rules Scryfall gives; the SQL is Room's own (schemas/11.json). */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE decks ADD COLUMN format TEXT")
+                db.execSQL("ALTER TABLE decks ADD COLUMN formatProblems INTEGER")
+                db.execSQL("ALTER TABLE decks ADD COLUMN formatCheckedAt INTEGER")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `card_rules` (`name` TEXT NOT NULL, `legalities` TEXT NOT NULL, `typeLine` TEXT NOT NULL, " +
+                        "`oracleText` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`name`))",
+                )
             }
         }
 

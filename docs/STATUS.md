@@ -254,14 +254,26 @@ Last updated: 2026-10-19
   Binders switch. Not a magnifier: a deck's top bar has that for Add by name.
   Checked on the phone ("angel": Angels by name and card, Dr. Who by Weeping Angel, the binders;
   the deck opened filtered and whole; the keyboard leaves the last rows reachable). Back from a
-  deck opened with the search came from the review after that: not yet tried on the phone.
+  deck opened with the search returns to the list at once (the review's fix, checked 2026-10-19).
+- Legality (user, 2026-10-19; `docs/plans/legality.md`): a deck's format (Standard, Pioneer,
+  Modern, Legacy, Vintage, Pauper, Premodern, Commander, or none), checked whenever the deck is
+  shown; the chip under its title opens a picker with the deck's result in every format, the
+  cards breaking it are marked (and "⚠ N" lists only them), the decks list shows the last
+  result. Card rules from the bundled card database (rebuilt today from Scryfall's 2026-10-19
+  bulk file: 34,257 cards), Scryfall's answer on every add and refresh taking over when newer
+  (the user: "updated data being more correct than built-in db"). DB v11 (`decks.format`, the
+  `card_rules` table; scans untouched), rehearsed on a fresh copy of the phone's DB and migrated
+  there after a backup (`temp/db-backup-v10-1019`): 2188 scans (2362 cards), 23 decks, 176
+  deleted, all kept. Checked on the phone (the user allowed formats on real decks if set back
+  to none, which they are): Dreadnaught in Legacy (Mental Misstep and Gitaxian Probe banned),
+  Vintage (Mental Misstep ×2 and Brainstorm ×3 over the restricted limit), the picker's eight
+  results, Problems only, the card screen's line, the decks list's "Vintage ✗ 5", a refresh
+  keeping Scryfall's rules for the deck's 20 names; Dr. Who in Commander: 101 cards with
+  Davros (one too many), colors and singleton fine. Later formats (Brawl, Duel Commander,
+  Oathbreaker, Pauper Commander, Old School): asked the user.
 
 ## Next
 
-- **Legality** (user, 2026-10-19; `docs/plans/legality.md`): a deck's format (or none), validated
-  and refreshed with the prices, every format's result in the picker, cards breaking it marked.
-  Card rules from the bundled card database (build script), today's legality from a refresh.
-  Planned with the user's answers, not started.
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric

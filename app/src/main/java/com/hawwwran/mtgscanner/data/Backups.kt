@@ -143,7 +143,14 @@ class Backups(
                     backup.decks.associate {
                         val cover = staged.files[it.cover]?.absolutePath
                         val kind = DeckKind.of(it.kind).name
-                        val deck = DeckEntity(name = it.name, createdAt = it.createdAt, inTotal = it.inTotal, coverPath = cover, kind = kind)
+                        val deck = DeckEntity(
+                            name = it.name,
+                            createdAt = it.createdAt,
+                            inTotal = it.inTotal,
+                            coverPath = cover,
+                            kind = kind,
+                            format = Format.of(it.format)?.key,
+                        )
                         it.key to deck.copy(id = deckDao.insert(deck))
                     }
                 }
