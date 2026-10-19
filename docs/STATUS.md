@@ -258,6 +258,10 @@ Last updated: 2026-10-19
 
 ## Next
 
+- **Legality** (user, 2026-10-19; `docs/plans/legality.md`): a deck's format (or none), validated
+  and refreshed with the prices, every format's result in the picker, cards breaking it marked.
+  Card rules from the bundled card database (build script), today's legality from a refresh.
+  Planned with the user's answers, not started.
 - **Text-anchored detection**: title and copyright-line OCR boxes give the card's position,
   rotation and scale regardless of clutter (cases: card among pens, card in hand, and a dark
   card on dark cloth whose edge no detector finds: `LIVE_20261015_1422_showcase2.jpg`, Vampiric
