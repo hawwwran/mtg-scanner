@@ -272,7 +272,10 @@ Last updated: 2026-10-19
   Davros (one too many), colors and singleton fine. Later formats (user, same day: all but Old
   School): Duel Commander (its "banned as commander" list is Scryfall's `restricted`), PreDH,
   Pauper Commander (paper printings only, the user: "no MTGO prints"; the card database's new
-  `common` / `uncommon` flags), Standard Brawl, Oathbreaker. Unit-tested; not yet on the phone.
+  `common` / `uncommon` flags), Standard Brawl, Oathbreaker. On the phone (picker only, no
+  format set): Dr. Who's 13 results (Duel Commander, PreDH, Pauper Commander, Brawl, Oathbreaker
+  each with its own first problem), legality dated by Scryfall's data; the user's Goblin
+  commander deck has a non-basic card twice ("2 over the copy limit" in Commander).
 
 ## Next
 
