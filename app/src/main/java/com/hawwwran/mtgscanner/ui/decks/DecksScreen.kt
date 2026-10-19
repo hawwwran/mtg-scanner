@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.Inbox
@@ -52,17 +55,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.hawwwran.mtgscanner.data.CardMatch
 import com.hawwwran.mtgscanner.data.DeckKind
+import com.hawwwran.mtgscanner.data.DeckMatch
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.data.db.DeckEntity
+import com.hawwwran.mtgscanner.data.searchDecks
 import com.hawwwran.mtgscanner.data.sortDecks
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.formatOldestPrice
@@ -75,14 +82,15 @@ import kotlinx.coroutines.launch
 
 /**
  * The app's first screen: the decks or the binders (the title switches), with Unsorted (scans in
- * no deck or binder) first in both. [onOpenDeck] gets
- * null for Unsorted; [onScanInto] opens the scanner into a deck (null = Unsorted), [onScan] into
- * the one it scanned into last; [onTakeCover] the camera for a deck's cover.
+ * no deck or binder) first in both. The search keeps the rows whose name or cards match, marked
+ * which. [onOpenDeck] gets null for Unsorted, and the search when the row was kept for its cards
+ * alone; [onScanInto] opens the scanner into a deck (null = Unsorted), [onScan] into the one it
+ * scanned into last; [onTakeCover] the camera for a deck's cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DecksScreen(
-    onOpenDeck: (Long?) -> Unit,
+    onOpenDeck: (deckId: Long?, search: String?) -> Unit,
     onScanInto: (Long?) -> Unit,
     onScan: () -> Unit,
     onSettings: () -> Unit,
@@ -98,6 +106,10 @@ fun DecksScreen(
     val summaries = remember(priced, listSort, kind) {
         priced?.second?.filter { it.deck == null || it.deck.deckKind == kind }?.let { sortDecks(it, listSort) }
     }
+    // Kept across the switch between decks and binders: a card is looked for in both.
+    val search = rememberListSearch()
+    val query = search.query
+    val matches = remember(summaries, query) { summaries?.let { searchDecks(it, query) } }
     // The sums' own: the chosen currency can be newer than the sums still being worked out.
     val pricing = priced?.first ?: container.pricing.value
     val now by rememberNow()
@@ -137,8 +149,17 @@ fun DecksScreen(
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                     },
                 )
-                // Unsorted and at least two decks or binders: something to order.
-                if ((summaries?.size ?: 0) > 2) SortBar(listSort, onTap = { container.decks.setListSort(listSort.tapped(it)) })
+                // Unsorted and a deck or binder: something to look for; at least two: something to order.
+                val rowCount = summaries?.size ?: 0
+                if (rowCount > 1 || search.open) {
+                    ListBar(
+                        listSort,
+                        onSort = { container.decks.setListSort(listSort.tapped(it)) },
+                        sortable = rowCount > 2,
+                        search = search,
+                        hint = "Card or ${kind.noun} name",
+                    )
+                }
             }
         },
         floatingActionButton = {
@@ -150,19 +171,23 @@ fun DecksScreen(
         },
     ) { padding ->
         val rows = summaries ?: return@Scaffold
-        val listState = rememberOrderListState(listSort, of = kind)
-        // Room under the last row for the New deck button.
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
-            items(rows, key = { it.deck?.id ?: UNSORTED_ID }) { summary ->
+        val shown = matches ?: return@Scaffold
+        // A new search starts at the top, as a new order does.
+        val listState = rememberOrderListState(listSort, of = kind to query)
+        // Room under the last row for the New deck button; the search's keyboard mustn't hide the last rows.
+        LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
+            items(shown, key = { it.summary.deck?.id ?: UNSORTED_ID }) { match ->
+                val summary = match.summary
+                val open = { onOpenDeck(summary.deck?.id, search.text.takeIf { match.byCardsOnly }) }
                 if (summary.deck == null) {
-                    UnsortedRow(summary, now, pricing, onClick = { onOpenDeck(null) }, onScan = { onScanInto(null) })
+                    UnsortedRow(summary, match.cards, now, pricing, onClick = open, onScan = { onScanInto(null) })
                 } else {
                     DeckRow(
-                        summary,
+                        match,
                         now,
                         pricing,
                         files,
-                        onClick = { onOpenDeck(summary.deck.id) },
+                        onClick = open,
                         onTakeCover = { onTakeCover(summary.deck.id) },
                         onViewCover = { viewingCover = summary.deck.id },
                         onRename = { renaming = summary },
@@ -172,10 +197,15 @@ fun DecksScreen(
                 }
                 HorizontalDivider()
             }
-            if (rows.size == 1) {
+            val empty = when {
+                !query.isEmpty -> "No card or ${kind.noun} matches “${search.text.trim()}”".takeIf { shown.isEmpty() }
+                rows.size == 1 -> "No ${kind.plural.lowercase()} yet"
+                else -> null
+            }
+            if (empty != null) {
                 item {
                     Text(
-                        "No ${kind.plural.lowercase()} yet",
+                        empty,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -190,7 +220,7 @@ fun DecksScreen(
         DeckNameDialog("New ${newKind.noun}", "", "Create", onConfirm = { name ->
             creating = false
             val created = container.inBackground(context, "Couldn't create the ${newKind.noun}") { container.decks.create(name, newKind) }
-            scope.launch { created.await()?.let { if (isShown()) onOpenDeck(it) } }
+            scope.launch { created.await()?.let { if (isShown()) onOpenDeck(it, null) } }
         }, onDismiss = { creating = false })
     }
     renaming?.deck?.let { deck -> RenameDeckDialog(deck, onClose = { renaming = null }) }
@@ -213,7 +243,7 @@ fun DecksScreen(
         CoverDialog(
             viewed,
             cover,
-            onOpen = { viewingCover = null; onOpenDeck(viewed.id) },
+            onOpen = { viewingCover = null; onOpenDeck(viewed.id, null) },
             onRetake = { viewingCover = null; onTakeCover(viewed.id) },
             onDismiss = { viewingCover = null },
         )
@@ -277,7 +307,7 @@ private fun KindSwitch(kind: DeckKind, onPick: (DeckKind) -> Unit) {
 
 @Composable
 private fun DeckRow(
-    summary: DeckSummary,
+    match: DeckMatch,
     now: Long,
     pricing: Pricing,
     files: DeckFiles,
@@ -288,6 +318,7 @@ private fun DeckRow(
     onDelete: () -> Unit,
     onChangeKind: () -> Unit,
 ) {
+    val summary = match.summary
     val cover = summary.deck?.coverPath
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -296,7 +327,12 @@ private fun DeckRow(
     ) {
         DeckCover(cover, onTakeCover, onViewCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(deckName(summary.deck), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                marked(deckName(summary.deck), match.nameMarks.orEmpty()),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ColorPips(summary.colors, summary.colorless)
                 Text(
@@ -308,6 +344,7 @@ private fun DeckRow(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            MatchingCards(match.cards)
         }
         DeckPrice(summary, now, pricing)
         DeckMenuButton(
@@ -364,7 +401,7 @@ private val COVER_WIDTH = 42.dp
  * inbox icon, and a camera button to scan into it where a deck has its menu.
  */
 @Composable
-private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onClick: () -> Unit, onScan: () -> Unit) {
+private fun UnsortedRow(summary: DeckSummary, cards: List<CardMatch>, now: Long, pricing: Pricing, onClick: () -> Unit, onScan: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -383,9 +420,38 @@ private fun UnsortedRow(summary: DeckSummary, now: Long, pricing: Pricing, onCli
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            MatchingCards(cards)
         }
         if (summary.cards > 0) DeckPrice(summary, now, pricing)
         IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into Unsorted") }
+    }
+}
+
+/**
+ * The cards a search found in a deck, their names marked where they matched ("4× Lightning Bolt ·
+ * Lightning Helix"), led by a search icon: a row shown for its cards says so, one shown for its
+ * name has its name marked instead.
+ */
+@Composable
+private fun MatchingCards(cards: List<CardMatch>) {
+    if (cards.isEmpty()) return
+    val total = cards.sumOf { it.copies }
+    val text = buildAnnotatedString {
+        if (cards.size > 1) append("${count(total, "card")}: ")
+        cards.forEachIndexed { i, card ->
+            if (i > 0) append(" · ")
+            if (card.copies > 1) append("${card.copies}× ")
+            append(marked(card.name, card.marks))
+        }
+    }
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(
+            Icons.Default.Search,
+            contentDescription = "Matching cards",
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.padding(top = 1.dp).size(14.dp),
+        )
+        Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

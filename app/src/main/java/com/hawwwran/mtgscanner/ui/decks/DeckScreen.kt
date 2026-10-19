@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -81,13 +83,21 @@ import kotlinx.coroutines.launch
 
 /**
  * The cards of one deck or binder ([deckId] null = Unsorted, scans in neither), one row per
- * physical card (or a binder pocket's copies of one), in the order the sort bar picks. A card
- * swiped away is deleted with an Undo offer.
+ * physical card (or a binder pocket's copies of one), in the order the sort bar picks; the search
+ * keeps the cards whose name matches ([search] open with that text). A card swiped away is
+ * deleted with an Undo offer.
  * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, onScanInto: () -> Unit, onTakeCover: () -> Unit) {
+fun DeckScreen(
+    deckId: Long?,
+    search: String?,
+    onBack: () -> Unit,
+    onOpenScan: (Long) -> Unit,
+    onScanInto: () -> Unit,
+    onTakeCover: () -> Unit,
+) {
     val context = LocalContext.current
     val container = rememberContainer()
     val decks = container.decks
@@ -106,6 +116,10 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
     val pricing by container.pricing.collectAsStateWithLifecycle()
     val scans = remember(loaded, sort, pricing) { sortScans(loaded.orEmpty(), sort, pricing::of) }
     val totals = remember(scans, pricing) { PriceTotals(scans, pricing::of) }
+    val cardSearch = rememberListSearch(search)
+    val query = cardSearch.query
+    // Indices into scans (totals keeps its prices by the same index), each with where its name matched.
+    val shown = remember(scans, query) { scans.indices.mapNotNull { i -> query.match(scans[i].name)?.let { i to it } } }
     val now by rememberNow()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -200,34 +214,45 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
                         }
                     },
                 )
-                if (scans.size > 1) SortBar(sort, onTap = { decks.setSort(sort.tapped(it)) })
+                if (scans.size > 1 || cardSearch.open) {
+                    ListBar(sort, onSort = { decks.setSort(sort.tapped(it)) }, sortable = scans.size > 1, search = cardSearch, hint = "Card name")
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (loaded == null) return@Scaffold
-        if (scans.isEmpty()) {
+        if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Text("No cards here yet")
+                Text(if (scans.isEmpty()) "No cards here yet" else "No card matches “${cardSearch.text.trim()}”")
             }
         } else {
-            val listState = rememberOrderListState(sort)
+            // A new search starts at the top, as a new order does.
+            val listState = rememberOrderListState(sort, of = query)
             // A deck lists its parts apart, each in the chosen order; Unsorted and binders have none.
             val hasParts = deck?.hasParts == true
-            val parts = remember(scans) { scans.indices.groupBy { Board.of(scans[it].board) } }
-            LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState) {
+            val parts = remember(shown) { shown.groupBy { Board.of(scans[it.first].board) } }
+            // The search's keyboard mustn't hide the last rows.
+            LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), state = listState) {
                 for (board in Board.entries) {
                     val rows = parts[board] ?: continue
                     if (hasParts) {
                         item(key = "part-${board.name}") {
-                            val total = rows.sumOf { (totals.prices[it] ?: 0.0) * scans[it].copies }
-                            PartHeader(board, rows.sumOf { scans[it].copies }, pricing.format(total))
+                            val total = rows.sumOf { (i, _) -> (totals.prices[i] ?: 0.0) * scans[i].copies }
+                            PartHeader(board, rows.sumOf { (i, _) -> scans[i].copies }, pricing.format(total))
                         }
                     }
-                    items(rows, key = { scans[it].id }) { i ->
+                    items(rows, key = { scans[it.first].id }) { (i, marks) ->
                         val scan = scans[i]
                         SwipeToDelete(onDelete = { deleteWithUndo(scan) }) {
-                            ScanRow(scan, totals.owned[i], totals.prices[i]?.let(pricing::format), now, onClick = { onOpenScan(scan.id) })
+                            ScanRow(
+                                scan,
+                                marks,
+                                totals.owned[i],
+                                totals.prices[i]?.let(pricing::format),
+                                now,
+                                onClick = { onOpenScan(scan.id) },
+                            )
                         }
                         HorizontalDivider()
                     }
@@ -247,7 +272,7 @@ fun DeckScreen(deckId: Long?, onBack: () -> Unit, onOpenScan: (Long) -> Unit, on
 }
 
 @Composable
-private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long, onClick: () -> Unit) {
+private fun ScanRow(scan: ScanEntity, marks: List<IntRange>, finish: Finish, price: String?, now: Long, onClick: () -> Unit) {
     val crops = rememberContainer().crops
     // The card cut out of the photo, made while the row is shown and kept; the photo meanwhile.
     // None for a card added by name.
@@ -276,7 +301,15 @@ private fun ScanRow(scan: ScanEntity, finish: Finish, price: String?, now: Long,
             modifier = Modifier.size(48.dp, 64.dp),
         )
         Column(Modifier.weight(1f)) {
-            Text(withCopies(scan.name, scan.copies), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val name = withCopies(scan.name, scan.copies)
+            // The marks are the name's: shifted past a "3× " in front of it.
+            val shift = name.length - scan.name.length
+            Text(
+                marked(name, marks.map { it.first + shift..it.last + shift }),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 listOfNotNull("${scan.setCode.uppercase()} #${scan.collectorNumber}", scan.lang.uppercase(), scan.rarity, finish.tag)
                     .joinToString(" · "),

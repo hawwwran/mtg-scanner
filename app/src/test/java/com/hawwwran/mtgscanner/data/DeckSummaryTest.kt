@@ -25,8 +25,9 @@ class DeckSummaryTest {
         pricesAt: Long = 0,
         board: String = "MAIN",
         copies: Int = 1,
+        name: String = "Card",
     ) = DeckCard(
-        deckId = deck, board = board, copies = copies, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
+        deckId = deck, name = name, board = board, copies = copies, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
         priceEur = eur, priceEurFoil = null, priceUsd = null, priceUsdFoil = null, priceUsdEtched = null,
         finishes = finishes, starLines = "", finishByHand = null,
     )

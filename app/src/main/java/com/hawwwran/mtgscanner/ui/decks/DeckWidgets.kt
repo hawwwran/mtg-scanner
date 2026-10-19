@@ -1,18 +1,25 @@
 package com.hawwwran.mtgscanner.ui.decks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
@@ -24,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -34,19 +42,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,6 +75,7 @@ import com.hawwwran.mtgscanner.data.Board
 import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.DeckSort
 import com.hawwwran.mtgscanner.data.MAX_COPIES
+import com.hawwwran.mtgscanner.data.SearchQuery
 import com.hawwwran.mtgscanner.data.SortKey
 import com.hawwwran.mtgscanner.data.bestEffort
 import com.hawwwran.mtgscanner.data.db.DeckEntity
@@ -411,10 +431,115 @@ fun rememberCopiesShown(shown: Boolean, key: Any?): Boolean {
     return shown || was
 }
 
+/**
+ * A list's search: [open] while its field shows, [text] what is typed. Closing it clears the
+ * text: a filter nobody can see mustn't keep hiding rows.
+ */
+@Stable
+class ListSearch(initiallyOpen: Boolean, initialText: String, openedHere: Boolean) {
+    var open by mutableStateOf(initiallyOpen)
+        private set
+    var text by mutableStateOf(initialText)
+
+    /**
+     * Back closes the search only when the user opened it on this screen: a deck opened with the
+     * decks list's search goes back to that list at once.
+     */
+    var closesOnBack by mutableStateOf(openedHere)
+        private set
+
+    val query: SearchQuery by derivedStateOf { SearchQuery(text) }
+
+    /** The field gets the keyboard when opened by the user, not when a screen opens with a search. */
+    internal var focus by mutableStateOf(false)
+
+    fun show() {
+        open = true
+        focus = true
+        closesOnBack = true
+    }
+
+    fun close() {
+        open = false
+        text = ""
+    }
+
+    companion object {
+        val Saver = listSaver<ListSearch, Any>(
+            save = { listOf(it.open, it.text, it.closesOnBack) },
+            restore = { ListSearch(it[0] as Boolean, it[1] as String, it[2] as Boolean) },
+        )
+    }
+}
+
+/** A list's search, open with [initial] when given (a deck opened from the decks list's search). */
+@Composable
+fun rememberListSearch(initial: String? = null): ListSearch =
+    rememberSaveable(saver = ListSearch.Saver) { ListSearch(!initial.isNullOrEmpty(), initial.orEmpty(), openedHere = false) }
+
+/**
+ * Above a list: the sort chips when [sortable], the search toggle at the end, and while searching
+ * the field under them ([hint] says what it finds). Back closes a search opened here before the screen.
+ */
+@Composable
+fun ListBar(sort: DeckSort, onSort: (SortKey) -> Unit, sortable: Boolean, search: ListSearch, hint: String) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (sortable) SortChips(sort, onSort)
+            Spacer(Modifier.weight(1f))
+            IconToggleButton(checked = search.open, onCheckedChange = { if (it) search.show() else search.close() }) {
+                // Not the magnifier: a deck's top bar has that for Add by name.
+                Icon(Icons.Default.FilterList, contentDescription = if (search.open) "Close search" else "Search")
+            }
+        }
+        if (search.open) {
+            BackHandler(enabled = search.closesOnBack) { search.close() }
+            SearchField(search, hint)
+        }
+    }
+}
+
+@Composable
+private fun SearchField(search: ListSearch, hint: String) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (search.focus) {
+            search.focus = false
+            focusRequester.requestFocus()
+        }
+    }
+    OutlinedTextField(
+        value = search.text,
+        onValueChange = { search.text = it },
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp).focusRequester(focusRequester),
+        placeholder = { Text(hint) },
+        leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+        trailingIcon = { IconButton(onClick = search::close) { Icon(Icons.Default.Close, contentDescription = "Close search") } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+    )
+}
+
+/** [text] with [marks] (where a search matched it) stood out like a highlighter's. */
+@Composable
+fun marked(text: String, marks: List<IntRange>): AnnotatedString {
+    val style = SpanStyle(
+        background = MaterialTheme.colorScheme.tertiaryContainer,
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+        fontWeight = FontWeight.Bold,
+    )
+    return buildAnnotatedString {
+        append(text)
+        marks.forEach { addStyle(style, it.first, it.last + 1) }
+    }
+}
+
 /** Added / Name / Price; the current one shows its direction, and tapping it again flips that. */
 @Composable
-fun SortBar(sort: DeckSort, onTap: (SortKey) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun SortChips(sort: DeckSort, onTap: (SortKey) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(SortKey.ADDED to "Added", SortKey.NAME to "Name", SortKey.PRICE to "Price").forEach { (key, label) ->
             val current = key == sort.key
             FilterChip(

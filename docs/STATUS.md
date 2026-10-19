@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-18
+Last updated: 2026-10-19
 
 ## Done
 
@@ -243,6 +243,18 @@ Last updated: 2026-10-18
   721; the picture tie fix came after, not re-run on it yet). The user rescanned both copies: 280
   non-foil by picture, 280 foil by zoom.
   Open: the LTR 281 pair (#2263/#2264) has the star on the wrong row (non-foil photo marked foil).
+- Search (user, 2026-10-19: a filter, in the decks or binders list and in an opened deck). The
+  filter icon at the end of the sort bar opens a field; rows that don't match go. A card or deck
+  name matches when the text is anywhere in it or every typed word starts one of its words
+  ("bolt light"), ignoring case and accents. The decks list keeps a deck for its name (the
+  name marked like a highlighter) or its cards (a line of the matching cards, marked); Unsorted
+  only for its cards. A deck kept for its cards alone opens with the search, so it shows them,
+  and Back returns to the list at once; one kept for its name opens whole. The X, or Back for a
+  search opened on that screen, closes the search and clears it; it stays across the Decks /
+  Binders switch. Not a magnifier: a deck's top bar has that for Add by name.
+  Checked on the phone ("angel": Angels by name and card, Dr. Who by Weeping Angel, the binders;
+  the deck opened filtered and whole; the keyboard leaves the last rows reachable). Back from a
+  deck opened with the search came from the review after that: not yet tried on the phone.
 
 ## Next
 

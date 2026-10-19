@@ -145,7 +145,7 @@ interface ScanDao {
     fun observeNewestInDeck(deckId: Long?, limit: Int): Flow<List<ScanEntity>>
 
     @Query(
-        "SELECT deckId, board, copies, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
+        "SELECT deckId, name, board, copies, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
             "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
@@ -204,6 +204,7 @@ interface ScanDao {
 /** A scan as the deck list needs it: without the photo and OCR text it doesn't use. */
 data class DeckCard(
     val deckId: Long?,
+    val name: String,
     val board: String,
     override val copies: Int,
     val colorIdentity: String?,

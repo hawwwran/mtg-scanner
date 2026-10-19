@@ -1,5 +1,6 @@
 package com.hawwwran.mtgscanner
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,7 +49,9 @@ private fun AppNavigation() {
     NavHost(nav, startDestination = "decks") {
         composable("decks") {
             DecksScreen(
-                onOpenDeck = { deckId -> nav.navigate("decks/${deckId ?: UNSORTED_ID}") },
+                onOpenDeck = { deckId, search ->
+                    nav.navigate("decks/${deckId ?: UNSORTED_ID}" + search?.let { "?search=${Uri.encode(it)}" }.orEmpty())
+                },
                 onScanInto = openScanner,
                 onScan = { openScanner(decks.target.value) },
                 onSettings = { nav.navigate("settings") },
@@ -64,10 +67,21 @@ private fun AppNavigation() {
                 onOpenScan = { id -> nav.navigate("scans/$id") },
             )
         }
-        composable("decks/{deckId}", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
+        // A deck opened from the decks list's search for the cards it found starts with that search.
+        composable(
+            "decks/{deckId}?search={search}",
+            arguments = listOf(
+                navArgument("deckId") { type = NavType.LongType },
+                navArgument("search") {
+                    type = NavType.StringType
+                    nullable = true
+                },
+            ),
+        ) { entry ->
             val deckId = entry.arguments!!.getLong("deckId").takeIf { it != UNSORTED_ID }
             DeckScreen(
                 deckId = deckId,
+                search = entry.arguments!!.getString("search"),
                 onBack = { nav.popBackStack() },
                 onOpenScan = { id -> nav.navigate("scans/$id") },
                 onScanInto = { openScanner(deckId) },

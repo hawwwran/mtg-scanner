@@ -108,6 +108,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   "Change printing"), `SetIcon`, printing list loading. `ui/compare`: the scan vs original
   slider; `vision/CardCrops` cuts the card out of the stored photo (picture match restricted to
   the scan's card) and keeps `<photo>-card.jpg` next to it. `ui/decks` (deck list with its own sort bar, Unsorted always first, `sortDecks`; a deck's cards with the sort bar and swipe-to-delete; `DeckPicker`), `ui/detail`: Compose screens.
+  Search (`ListBar`, `ListSearch`; matching in `data/Search.kt`, pure): filters a list by card
+  names, the decks list also by deck names, marked which (`DeckMatch`); a deck kept for its
+  cards alone opens with the search (the deck route's `search` argument).
   A swipe-to-delete row uses a plain `remember`ed `SwipeToDismissBoxState`:
   `rememberSwipeToDismissBoxState` is saved per list key, and a row brought back by Undo (same
   id) came back swiped and was deleted again at once. It deletes only from right to left past
