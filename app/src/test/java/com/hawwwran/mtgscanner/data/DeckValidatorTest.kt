@@ -161,7 +161,7 @@ class DeckValidatorTest {
         assertEquals(listOf(DeckProblem.WrongSize(101, 100)), v.problems)
         assertEquals(listOf(CardProblem.TooManyCopies(2, 1)), v.marks[twoBolts.id])
         assertEquals(listOf(CardProblem.OutsideColors), v.marks[blue.id])
-        assertEquals(listOf(CardProblem.InSideboard), v.marks[side.id])
+        assertEquals(listOf(CardProblem.InSideboard(Format.COMMANDER)), v.marks[side.id])
         // The size, and the three marked cards (the sideboard isn't counted again as a deck problem).
         assertEquals(1 + 3, v.problemCount)
     }
@@ -190,5 +190,85 @@ class DeckValidatorTest {
         val blue = card(rules("Counterspell", "Instant"), colors = "U")
         val v = validate(listOf(card(akiri, Board.COMMANDER, colors = null)) + filler(98) + blue, Format.COMMANDER)
         assertNull(v.marks[blue.id])
+    }
+
+    @Test
+    fun `duel commander, a card banned as commander is fine in the 99`() {
+        val derevi = rules("Derevi, Empyrial Tactician", "Legendary Creature — Bird Wizard", "Flying", Format.DUEL to Legality.RESTRICTED)
+        val asCommander = card(derevi, Board.COMMANDER, colors = "WUG")
+        assertEquals(listOf(CardProblem.BannedAsCommander), validate(listOf(asCommander) + filler(99, colors = "G"), Format.DUEL).marks[asCommander.id])
+        val inDeck = validate(listOf(card(akiri, Board.COMMANDER, colors = "WUG")) + filler(98, colors = "G") + card(derevi, colors = "WUG"), Format.DUEL)
+        assertTrue(inDeck.problems.toString() + inDeck.marks, inDeck.isValid)
+    }
+
+    @Test
+    fun `standard brawl, 60 cards, a planeswalker may lead`() {
+        val walker = rules("Jace, the Mind Sculptor", "Legendary Planeswalker — Jace", "+2: Look at the top card.")
+        val deck = listOf(card(walker, Board.COMMANDER, colors = "U")) + filler(59, colors = "U")
+        assertTrue(validate(deck, Format.STANDARD_BRAWL).isValid)
+        val commander = validate(deck, Format.COMMANDER)
+        assertEquals(listOf(DeckProblem.WrongSize(60, 100)), commander.problems)
+        assertEquals(listOf(CardProblem.CantBeCommander), commander.marks[deck.first().id])
+    }
+
+    private fun pauper(name: String, type: String, common: Boolean?, uncommon: Boolean?, scryfall: Legality = Legality.LEGAL) =
+        CardRules(name, Format.entries.associate { it.key to scryfall }, type, "", common, uncommon)
+
+    @Test
+    fun `pauper commander, an uncommon creature leads, the 99 were printed at common on paper`() {
+        val leader = card(pauper("Ghost of Ramirez DePietro", "Creature — Human Pirate Spirit", common = false, uncommon = true, Legality.NOT_LEGAL), Board.COMMANDER)
+        val commons = (1..99).map { card(pauper("Common $it", "Creature — Goblin", common = true, uncommon = false)) }
+        assertTrue(validate(listOf(leader) + commons, Format.PAUPER_COMMANDER).isValid)
+
+        val rare = card(pauper("Krenko, Mob Boss", "Legendary Creature — Goblin Warrior", common = false, uncommon = false, Legality.NOT_LEGAL), Board.COMMANDER)
+        assertEquals(listOf(CardProblem.CantBeCommander), validate(listOf(rare) + commons, Format.PAUPER_COMMANDER).marks[rare.id])
+
+        // Scryfall calls it legal there: an MTGO common. On paper it was only ever uncommon.
+        val edict = card(pauper("Chainer's Edict", "Sorcery", common = false, uncommon = true))
+        val v = validate(listOf(leader) + commons.drop(1) + edict, Format.PAUPER_COMMANDER)
+        assertEquals(listOf(CardProblem.NotLegal(Format.PAUPER_COMMANDER)), v.marks[edict.id])
+    }
+
+    @Test
+    fun `pauper commander, a card the database lacks goes by the scanned printing's rarity`() {
+        val newCard = pauper("Brand New Uncommon", "Creature — Elf", common = null, uncommon = null, Legality.NOT_LEGAL)
+        val commons = (1..99).map { card(pauper("Common $it", "Creature — Goblin", common = true, uncommon = false)) }
+        val scannedUncommon = DeckEntry(nextId++, newCard.name, Board.COMMANDER, 1, "R", newCard, "uncommon")
+        assertTrue(validate(listOf(scannedUncommon) + commons, Format.PAUPER_COMMANDER).isValid)
+        val scannedRare = scannedUncommon.copy(id = nextId++, rarity = "rare")
+        assertEquals(listOf(CardProblem.CantBeCommander), validate(listOf(scannedRare) + commons, Format.PAUPER_COMMANDER).marks[scannedRare.id])
+    }
+
+    @Test
+    fun `oathbreaker, a planeswalker and its signature spell, 60 cards in its colors`() {
+        val walker = card(rules("Chandra, Torch of Defiance", "Legendary Planeswalker — Chandra", "+1: Exile."), Board.COMMANDER)
+        val spell = card(bolt, Board.COMMANDER)
+        assertTrue(validate(listOf(walker, spell) + filler(58), Format.OATHBREAKER).isValid)
+
+        val noSpell = validate(listOf(walker) + filler(59), Format.OATHBREAKER)
+        assertEquals(listOf(DeckProblem.SignatureSpells(0, 1)), noSpell.problems)
+
+        val creature = card(akiri, Board.COMMANDER, colors = "W")
+        val wrong = validate(listOf(creature, spell) + filler(58), Format.OATHBREAKER)
+        assertEquals(listOf(DeckProblem.NoOathbreaker), wrong.problems)
+        assertEquals(listOf(CardProblem.NotOathbreakerOrSpell), wrong.marks[creature.id])
+
+        val blueSpell = card(rules("Counterspell", "Instant"), Board.COMMANDER, colors = "U")
+        assertEquals(listOf(CardProblem.OutsideColors), validate(listOf(walker, blueSpell) + filler(58), Format.OATHBREAKER).marks[blueSpell.id])
+    }
+
+    @Test
+    fun `restricted means banned as commander in duel commander only`() {
+        val restricted = card(rules("Odd Leader", "Legendary Creature — Elf", "", Format.COMMANDER to Legality.RESTRICTED, Format.DUEL to Legality.RESTRICTED), Board.COMMANDER)
+        assertNull(validate(listOf(restricted) + filler(99), Format.COMMANDER).marks[restricted.id])
+        assertEquals(listOf(CardProblem.BannedAsCommander), validate(listOf(restricted) + filler(99), Format.DUEL).marks[restricted.id])
+    }
+
+    @Test
+    fun `oathbreaker, a command zone card not known yet leaves the count open`() {
+        val unknown = card(null, Board.COMMANDER, name = "Brand New Planeswalker")
+        val v = validate(listOf(unknown) + filler(59), Format.OATHBREAKER)
+        assertTrue(v.problems.toString(), v.problems.isEmpty())
+        assertTrue(v.isUnknown)
     }
 }

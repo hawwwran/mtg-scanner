@@ -32,6 +32,15 @@ class CardRulesRepositoryTest {
     }
 
     @Test
+    fun `a newer saved row keeps the bundle's paper rarities`() {
+        val bundle = bundled(1_000, CardRules("Bolt", formats.associateWith { Legality.LEGAL }, "Instant", "", printedCommon = true, printedUncommon = false))
+        val rules = newest(bundle, listOf(row("Bolt", Legality.BANNED, 2_000))).getValue("Bolt").rules
+        assertEquals(Legality.BANNED, rules.legality(Format.MODERN))
+        assertEquals(true, rules.printedCommon)
+        assertEquals(false, rules.printedUncommon)
+    }
+
+    @Test
     fun `a card the bundle doesn't know comes from what was saved, or nowhere`() {
         val known = newest(bundled(1_000), listOf(row("New Card", Legality.LEGAL, 10)))
         assertEquals(Legality.LEGAL, known.getValue("New Card").rules.legality(Format.LEGACY))

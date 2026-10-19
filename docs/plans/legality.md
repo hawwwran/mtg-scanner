@@ -15,8 +15,8 @@ Their answers to the first draft's questions, same day (and the overlay, under F
 - Legality should come from the card database bundled with the app, validated whenever a deck
   is opened.
 
-Status (2026-10-19): steps 1-5 done (built, 240 unit tests, checked on the phone; see STATUS.md);
-the later formats are asked.
+Status (2026-10-19): steps 1-6 done (built, 246 unit tests, checked on the phone; see STATUS.md);
+five later formats added the same day, Old School left out.
 
 ## Size
 
@@ -116,7 +116,8 @@ The deck's format is `decks.format` (nullable, a Scryfall format key; null = non
 none: the picker isn't offered, and a deck moved to Binders keeps the column but doesn't show it
 (it comes back if moved back).
 
-First: Standard, Pioneer, Modern, Legacy, Vintage, Pauper, Premodern, Commander.
+First: Standard, Pioneer, Modern, Legacy, Vintage, Pauper, Premodern, Commander; then (Later
+formats) Duel Commander, PreDH, Pauper Commander, Standard Brawl, Oathbreaker.
 
 Online-only formats (Historic, Timeless, Alchemy, Explorer) are left out, as the app leaves
 online-only cards out.
@@ -200,26 +201,31 @@ Companions, the Commander brackets and "game changers" are out of scope.
 
 ## Later formats
 
-When the first eight work, ask the user which of these to add (not before). Each is an entry in
-the format list plus its own rules in `DeckValidator`, on the same card data:
+Asked when the first eight worked; the user, 2026-10-19: "add all, except the old school", and
+for Pauper Commander "no MTGO prints". Added the same day, each an entry in `Format` (with its
+`Style` and size) and its rules in `DeckValidator`, all on Scryfall's data:
 
-- Standard Brawl / Brawl (`standardbrawl`, `brawl`): 60 cards with the commander, singleton,
-  color identity; the commander may be a planeswalker. Commander's rules with another size and
-  commander check.
-- Duel Commander (`duel`): Commander's rules, its own ban list (Scryfall's `duel` legality) plus
-  cards banned only as a commander, a list Scryfall doesn't give: kept in the app, updated by
-  hand.
-- Oathbreaker (`oathbreaker`): 60 cards; the Commander part holds a planeswalker (the
-  oathbreaker) and an instant or sorcery (its signature spell) within its colors. The validator
-  tells the two apart by type line.
-- Pauper Commander (`paupercommander`): 100 cards, commons, and an uncommon creature as the
-  commander. "Uncommon" means printed at uncommon in any printing: the build script adds a flag
-  for it from the bulk file (every printing is there).
-- Old School (`oldschool`): 60 cards, 4 copies, the restricted list. The one format whose
-  legality goes by printing (only the 1993-94 printings; a Forest from Bloomburrow isn't), so the
-  card table's per-name letter can't decide it: the validator needs the scan's own printing's,
-  from Scryfall (the overlay keyed by printing for this format) or a list of legal sets.
+- Duel Commander (`duel`): Commander's rules. Its cards banned only as a commander are in
+  Scryfall's data as `restricted` (28 legends on 2026-10-19: Derevi, Arahbo, Dihada, ...): fine
+  in the 99, "Banned as a commander" in the Commander part.
+- PreDH (`predh`): Commander with the Premodern card pool; Commander's rules as they are.
+- Pauper Commander (`paupercommander`): 100 cards; the commander any creature printed at
+  uncommon (legendary or not; a Background too, next to one that chooses it), the 99 printed at
+  common. Paper printings only (the user): Scryfall's own legality there counts MTGO's commons
+  (Chainer's Edict), so the card table has `common` / `uncommon` flags from the bulk file's paper
+  printings, and the 99 need both Scryfall's legal and a paper common. A newer row from a refresh
+  keeps the bundle's flags; a card the bundle lacks goes by the scanned printing's rarity.
+- Standard Brawl (`standardbrawl`): 60 cards with the commander, singleton, color identity; the
+  commander may be a legendary planeswalker. Scryfall's `brawl` is Arena's Historic Brawl: left
+  out with the other Arena formats. Not handled: a colorless commander's deck may hold basic
+  lands of one type.
+- Oathbreaker (`oathbreaker`): 60 cards; the Commander part holds a planeswalker (two that pair)
+  and one instant or sorcery per planeswalker (its signature spell), in the planeswalkers'
+  colors. One ban list, in Scryfall's data (211 banned).
 
-None changes the decks or the scans: the format key is a string, and `legalities` already
-carries every format Scryfall lists. Pauper Commander's uncommon flag is one more column in
-`cards` and `card_rules` (the overlay fills it from Scryfall's printings of the card).
+Not added:
+
+- Old School (`oldschool`): 60 cards, 4 copies, the restricted list, and the one format whose
+  legality goes by printing (only the 1993-94 printings; a Forest from Bloomburrow isn't). The
+  bulk file has it per printing and a refresh returns the scan's own printing's, but a non-English
+  card's scan keeps the English printing's id, and in Old School the printing decides.

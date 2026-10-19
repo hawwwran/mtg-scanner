@@ -59,12 +59,19 @@ class CardRulesRepository(db: ScanDatabase, private val cardDb: File, private va
                 val formats = meta["legality_formats"]?.split(',') ?: return null
                 // The data's own date, not the build's: a refresh between the two is newer.
                 val asOf = (meta["bulk_updated_at"] ?: meta["built_at"])?.let { OffsetDateTime.parse(it).toInstant().toEpochMilli() } ?: 0
+                // A database from before the paper rarities has the rest: rarities then come from the scans.
+                val hasRarities = db.rawQuery("SELECT name FROM pragma_table_info('cards') WHERE name = 'uncommon'", null).use { it.count > 0 }
+                val rarities = if (hasRarities) "common, uncommon" else "NULL, NULL"
                 val rules = names.chunked(MAX_NAMES).flatMap { chunk ->
-                    val sql = "SELECT name, legalities, type_line, oracle_text FROM cards WHERE name IN (${chunk.joinToString(",") { "?" }})"
+                    val sql = "SELECT name, legalities, type_line, oracle_text, $rarities FROM cards " +
+                        "WHERE name IN (${chunk.joinToString(",") { "?" }})"
                     db.rawQuery(sql, chunk.toTypedArray()).use { c ->
                         buildList {
                             while (c.moveToNext()) {
-                                add(CardRules(c.getString(0), Legality.fromLetters(formats, c.getString(1)), c.getString(2), c.getString(3)))
+                                val legalities = Legality.fromLetters(formats, c.getString(1))
+                                val common = if (c.isNull(4)) null else c.getInt(4) == 1
+                                val uncommon = if (c.isNull(5)) null else c.getInt(5) == 1
+                                add(CardRules(c.getString(0), legalities, c.getString(2), c.getString(3), common, uncommon))
                             }
                         }
                     }
@@ -88,19 +95,24 @@ class CardRulesRepository(db: ScanDatabase, private val cardDb: File, private va
     }
 }
 
-/** Each name's rules from the newer source: a row fetched after the bundle's data beats it. */
+/**
+ * Each name's rules from the newer source: a row fetched after the bundle's data beats it, keeping
+ * the bundle's paper rarities (one card object tells only its own printing's).
+ */
 fun newest(bundled: BundledRules?, saved: List<CardRulesEntity>): Map<String, KnownRules> {
     val known = bundled?.rules?.mapValues { KnownRules(it.value, bundled.asOf) }.orEmpty().toMutableMap()
     for (row in saved) {
         val other = known[row.name]
-        if (other == null || row.fetchedAt > other.asOf) known[row.name] = KnownRules(row.toRules(), row.fetchedAt)
+        if (other == null || row.fetchedAt > other.asOf) {
+            known[row.name] = KnownRules(row.toRules(other?.rules?.printedCommon, other?.rules?.printedUncommon), row.fetchedAt)
+        }
     }
     return known
 }
 
 /** [scans] against every [Format], with the rules [known] for their names. */
 fun checkDeck(scans: List<ScanEntity>, known: Map<String, KnownRules>): DeckChecks {
-    val entries = scans.map { DeckEntry(it.id, it.name, Board.of(it.board), it.copies, it.colorIdentity, known[it.name]?.rules) }
+    val entries = scans.map { DeckEntry(it.id, it.name, Board.of(it.board), it.copies, it.colorIdentity, known[it.name]?.rules, it.rarity) }
     return DeckChecks(
         Format.entries.associateWith { validate(entries, it) },
         scans.filter { Board.of(it.board) != Board.MAYBE }.mapNotNull { known[it.name]?.asOf }.minOrNull(),
@@ -117,7 +129,8 @@ fun ScryfallCard.rulesRow(): CardRulesEntity = CardRulesEntity(
     fetchedAt = fetchedAt,
 )
 
-fun CardRulesEntity.toRules(): CardRules {
+/** [printedCommon] / [printedUncommon]: the paper rarities, which a kept row doesn't have. */
+fun CardRulesEntity.toRules(printedCommon: Boolean? = null, printedUncommon: Boolean? = null): CardRules {
     val pairs = legalities.split(',').filter { ':' in it }.associate { it.substringBefore(':') to Legality.ofLetter(it.substringAfter(':').first()) }
-    return CardRules(name, pairs, typeLine, oracleText)
+    return CardRules(name, pairs, typeLine, oracleText, printedCommon, printedUncommon)
 }

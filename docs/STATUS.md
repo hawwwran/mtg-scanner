@@ -269,8 +269,10 @@ Last updated: 2026-10-19
   Vintage (Mental Misstep ×2 and Brainstorm ×3 over the restricted limit), the picker's eight
   results, Problems only, the card screen's line, the decks list's "Vintage ✗ 5", a refresh
   keeping Scryfall's rules for the deck's 20 names; Dr. Who in Commander: 101 cards with
-  Davros (one too many), colors and singleton fine. Later formats (Brawl, Duel Commander,
-  Oathbreaker, Pauper Commander, Old School): asked the user.
+  Davros (one too many), colors and singleton fine. Later formats (user, same day: all but Old
+  School): Duel Commander (its "banned as commander" list is Scryfall's `restricted`), PreDH,
+  Pauper Commander (paper printings only, the user: "no MTGO prints"; the card database's new
+  `common` / `uncommon` flags), Standard Brawl, Oathbreaker. Unit-tested; not yet on the phone.
 
 ## Next
 

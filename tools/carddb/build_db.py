@@ -12,7 +12,9 @@
    download server and out/app-assets/carddb/ for bundling into the app.
 
 The same database holds a `cards` table for deck legality (docs/plans/legality.md): one row per
-card name with Scryfall's legalities, type line and rules text, copied as they are.
+card name with Scryfall's legalities, type line and rules text, copied as they are, and whether a
+paper printing was common or uncommon (Pauper Commander's 99 and commanders; the user counts
+paper printings only, where Scryfall's own Pauper Commander legality counts MTGO's too).
 The app reads the rules from them (CardRules.kt), the same way as from Scryfall's API answers.
 
 Images come from cards.scryfall.io, which is not subject to the API's 10 requests/s limit;
@@ -30,6 +32,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,6 +99,7 @@ def read_bulk(bulk: Path) -> tuple[list[dict], dict[str, dict]]:
     """The image entries of every paper printing, and the deck rules of every paper card by name."""
     entries = []
     cards = {}
+    rarities = defaultdict(set)
     with gzip.open(bulk, "rt", encoding="utf-8") as f:
         for line in f:
             line = line.strip().rstrip(",")
@@ -104,6 +108,7 @@ def read_bulk(bulk: Path) -> tuple[list[dict], dict[str, dict]]:
             card = json.loads(line)
             if "paper" not in card.get("games", []):
                 continue
+            rarities[card["name"]].add(card.get("rarity"))
             if card.get("layout") not in NOT_DECK_CARDS:
                 add_rules(cards, card)
             if card.get("image_status") in SKIP_IMAGE_STATUS:
@@ -115,6 +120,9 @@ def read_bulk(bulk: Path) -> tuple[list[dict], dict[str, dict]]:
                     "cn": card["collector_number"], "lang": card["lang"], "url": url,
                     "file": f"{card['id']}-{face}-{stamp}.jpg",
                 })
+    for name, rules in cards.items():
+        rules["common"] = "common" in rarities[name]
+        rules["uncommon"] = "uncommon" in rarities[name]
     return entries, cards
 
 
@@ -199,7 +207,8 @@ def write_db(entries: list[dict], hashes: dict, cards: dict[str, dict], bulk_upd
             PRIMARY KEY (id, face)
         ) WITHOUT ROWID;
         CREATE TABLE cards (
-            name TEXT PRIMARY KEY, legalities TEXT NOT NULL, type_line TEXT NOT NULL, oracle_text TEXT NOT NULL
+            name TEXT PRIMARY KEY, legalities TEXT NOT NULL, type_line TEXT NOT NULL, oracle_text TEXT NOT NULL,
+            common INTEGER NOT NULL, uncommon INTEGER NOT NULL
         ) WITHOUT ROWID;
     """)
     rows = [(e["id"], e["face"], e["name"], e["set"], e["cn"], e["lang"], *hashes[e["file"]])
@@ -207,8 +216,9 @@ def write_db(entries: list[dict], hashes: dict, cards: dict[str, dict], bulk_upd
     db.executemany("INSERT INTO printings VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
     # One letter per format, in the order meta's legality_formats lists them.
     formats = sorted({f for c in cards.values() for f in c["legalities"]})
-    db.executemany("INSERT INTO cards VALUES (?, ?, ?, ?)", [
-        (name, "".join(LEGALITY.get(c["legalities"].get(f), "n") for f in formats), c["type_line"], c["oracle_text"])
+    db.executemany("INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?)", [
+        (name, "".join(LEGALITY.get(c["legalities"].get(f), "n") for f in formats), c["type_line"], c["oracle_text"],
+         int(c["common"]), int(c["uncommon"]))
         for name, c in cards.items()
     ])
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

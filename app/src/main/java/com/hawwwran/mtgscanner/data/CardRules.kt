@@ -26,8 +26,14 @@ enum class Legality(val letter: Char) {
     }
 }
 
-/** The formats a deck can be checked against (`docs/plans/legality.md`); [key] is Scryfall's. */
-enum class Format(val key: String, val title: String, val commander: Boolean = false) {
+/** How a format builds a deck: 60 cards and a sideboard, or a command zone with its own rules. */
+enum class Style { CONSTRUCTED, COMMANDER, BRAWL, PAUPER_COMMANDER, OATHBREAKER }
+
+/**
+ * The formats a deck can be checked against (`docs/plans/legality.md`); [key] is Scryfall's.
+ * [deckSize]: a constructed deck's least main deck, a command zone format's exact size with it.
+ */
+enum class Format(val key: String, val title: String, val style: Style = Style.CONSTRUCTED, val deckSize: Int = 60) {
     STANDARD("standard", "Standard"),
     PIONEER("pioneer", "Pioneer"),
     MODERN("modern", "Modern"),
@@ -35,8 +41,20 @@ enum class Format(val key: String, val title: String, val commander: Boolean = f
     VINTAGE("vintage", "Vintage"),
     PAUPER("pauper", "Pauper"),
     PREMODERN("premodern", "Premodern"),
-    COMMANDER("commander", "Commander", commander = true),
+    COMMANDER("commander", "Commander", Style.COMMANDER, 100),
+
+    /** Its cards banned only as a commander are Scryfall's "restricted" ones. */
+    DUEL("duel", "Duel Commander", Style.COMMANDER, 100),
+
+    /** Commander with the Premodern card pool. */
+    PREDH("predh", "PreDH", Style.COMMANDER, 100),
+    PAUPER_COMMANDER("paupercommander", "Pauper Commander", Style.PAUPER_COMMANDER, 100),
+    STANDARD_BRAWL("standardbrawl", "Standard Brawl", Style.BRAWL, 60),
+    OATHBREAKER("oathbreaker", "Oathbreaker", Style.OATHBREAKER, 60),
     ;
+
+    /** A command zone instead of a sideboard. */
+    val commander: Boolean get() = style != Style.CONSTRUCTED
 
     companion object {
         fun of(key: String?): Format? = entries.firstOrNull { it.key == key }
@@ -63,9 +81,18 @@ sealed interface Pairing {
  * What deck rules need to know about one card, read from Scryfall's fields as they are: the
  * bundled card database's `cards` table and the API's card objects carry the same, so both go
  * through here. [typeLine] and [oracleText] join a double-faced card's faces with " // " and
- * "\n//\n"; the front face decides what the card is.
+ * "\n//\n"; the front face decides what the card is. [printedCommon] / [printedUncommon]: a paper
+ * printing at that rarity (the card database's, for Pauper Commander; the user counts paper
+ * printings only); null when not known (a card the database doesn't have).
  */
-class CardRules(val name: String, private val legalities: Map<String, Legality>, typeLine: String, oracleText: String) {
+class CardRules(
+    val name: String,
+    private val legalities: Map<String, Legality>,
+    typeLine: String,
+    oracleText: String,
+    val printedCommon: Boolean? = null,
+    val printedUncommon: Boolean? = null,
+) {
     fun legality(format: Format): Legality = legalities[format.key] ?: Legality.NOT_LEGAL
 
     private val front = typeLine.substringBefore(" // ")
@@ -83,15 +110,22 @@ class CardRules(val name: String, private val legalities: Map<String, Legality>,
         if (amount == "any number of") Int.MAX_VALUE else NUMBERS[amount.removePrefix("up to ")]
     }
 
-    private val legendary = "Legendary" in types
+    val legendary = "Legendary" in types
+
+    val isCreature: Boolean = "Creature" in types
+
+    val isPlaneswalker: Boolean = "Planeswalker" in types
+
+    /** An instant or a sorcery: what an oathbreaker's signature spell is. */
+    val isSpell: Boolean = "Instant" in types || "Sorcery" in types
 
     val isBackground: Boolean = legendary && "Enchantment" in types && "Background" in subtypes
 
     /** A Time Lord Doctor and nothing else: the one a Doctor's companion may join. */
-    val isTheDoctor: Boolean = legendary && "Creature" in types && subtypes == listOf("Time", "Lord", "Doctor")
+    val isTheDoctor: Boolean = legendary && isCreature && subtypes == listOf("Time", "Lord", "Doctor")
 
     /** A legendary creature, or a card whose text allows it (some planeswalkers, a spell commander). */
-    val canBeCommander: Boolean = (legendary && "Creature" in types) || "can be your commander" in oracleText
+    val canBeCommander: Boolean = (legendary && isCreature) || "can be your commander" in oracleText
 
     val pairing: Pairing? = oracleText.lineSequence().firstNotNullOfOrNull(::pairingOf)
 

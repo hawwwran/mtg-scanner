@@ -144,7 +144,8 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   several shows it. Counts, totals (`PriceTotals`, `DeckSummary`), decklists, the scanner's
   badge and backups count copies; a row's price is one copy's ("each").
 - Legality (`docs/plans/legality.md`): a deck's `format` (`Format`, null for none; binders and
-  Unsorted have none). Card rules come by name from the bundled card database's `cards` table
+  Unsorted have none): seven 60-card formats and five with a command zone (`Style`: Commander,
+  Duel Commander, PreDH; Pauper Commander by paper rarities only; Standard Brawl; Oathbreaker). Card rules come by name from the bundled card database's `cards` table
   (Scryfall's legalities, type line, rules text; `build_db.py` copies them, `CardRules` reads
   the facts) or from `card_rules`, Scryfall's answer kept on every add and refresh, which wins
   when fetched after the bundle's build (`CardRulesRepository`, waiting for the startup install
