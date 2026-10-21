@@ -466,6 +466,10 @@ private fun DeckPrice(summary: DeckSummary, now: Long, pricing: Pricing) {
             color = if (inTotal) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!inTotal) Text("not in total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Cards the user left out of the deck's price, which is lower by theirs.
+        if (inTotal && summary.outOfTotal > 0) {
+            Text("${summary.outOfTotal} not in total", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (summary.unpriced > 0) Text("+${summary.unpriced} without a price", style = MaterialTheme.typography.labelSmall)
         summary.oldestPricesAt?.let {
             Text(formatOldestPrice(it, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

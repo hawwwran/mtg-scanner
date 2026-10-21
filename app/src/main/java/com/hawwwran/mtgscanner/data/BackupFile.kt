@@ -91,6 +91,8 @@ data class BackupScan(
     val printingLang: String? = null,
     /** Missing in files from before it: one. */
     val copies: Int = 1,
+    /** Missing in files from before it: counted. */
+    val inTotal: Boolean = true,
 ) {
     /** A count the app never writes (hand-edited, damaged) is brought into range. */
     val storedCopies: Int get() = copies.coerceIn(1, MAX_COPIES)
@@ -102,7 +104,7 @@ data class BackupSettings(val currency: String, val beep: Boolean, val vibrate: 
 fun ScanEntity.toBackup(deck: Int?, photo: String) = BackupScan(
     deck, photo, createdAt, source, ocrText, scryfallId, name, setCode, setName, collectorNumber, lang, rarity, imageUrl,
     priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched, pricesAt, method, nameAgrees, finishes, starLines,
-    finishByHand, colorIdentity, board, printingLang, copies,
+    finishByHand, colorIdentity, board, printingLang, copies, inTotal,
 )
 
 /**
@@ -118,6 +120,7 @@ fun BackupScan.toEntity(deckId: Long?, photoPath: String, hasParts: Boolean = de
     board = if (hasParts) board else Board.MAIN.name,
     printingLang = printingLang ?: lang,
     copies = storedCopies,
+    inTotal = inTotal,
 )
 
 /** The decks as the file keeps them, numbered from 1. */

@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -170,6 +171,19 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                     })
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Count in the price total", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Off: its price is left out of the deck's and every total (a proxy)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = s.inTotal, onCheckedChange = {
+                    container.inBackground(context, "Couldn't change the card") { repo.flipInTotal(s.id) }
+                })
+            }
             // Only here can a card be made a commander.
             if (deck?.hasParts == true) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
@@ -291,7 +305,7 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         "Set" to "${s.setName} (${s.setCode.uppercase()}) #${s.collectorNumber}",
         "Language / rarity" to "${s.lang.uppercase()} · ${s.rarity}",
         "Finish" to finish,
-        "Price" to (price ?: "–"),
+        "Price" to (price ?: "–") + if (s.inTotal) "" else " · not in total",
         "Cardmarket" to prices(owned, s.pricesEur, Pricing(Money.EUR, null)::format),
         "TCGplayer" to prices(owned, s.pricesUsd, Pricing(Money.USD, null)::format),
         "Prices fetched" to formatPriceAge(s.pricesAt, now),

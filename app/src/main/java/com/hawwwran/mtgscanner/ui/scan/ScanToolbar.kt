@@ -122,7 +122,11 @@ fun ScanToolbar(
                 }
                 val priceNote = scan.priceNote?.let { " ($it)" }.orEmpty() + if (scan.copies > 1) " each" else ""
                 Text(
-                    listOfNotNull(price?.let { "$it$priceNote · ${formatPriceAge(scan.pricesAt, now)}" } ?: "no price", note).joinToString(" · "),
+                    listOfNotNull(
+                        price?.let { "$it$priceNote · ${formatPriceAge(scan.pricesAt, now)}" } ?: "no price",
+                        note,
+                        "not in total".takeUnless { scan.inTotal },
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

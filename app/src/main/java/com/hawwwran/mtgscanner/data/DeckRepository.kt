@@ -40,6 +40,8 @@ data class DeckSummary(
     val oldestPricesAt: Long?,
     /** The cards' names with the copies of each, for the search. */
     val names: Map<String, Int> = emptyMap(),
+    /** Of [cards], those left out of [price] by hand (`ScanEntity.inTotal`). */
+    val outOfTotal: Int = 0,
 )
 
 /**
@@ -64,6 +66,7 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
         maybe = scans.filter { it.board == Board.MAYBE.name }.sumOf { it.copies },
         oldestPricesAt = totals.oldestPricesAt,
         names = scans.groupingBy { it.name }.fold(0) { n, scan -> n + scan.copies },
+        outOfTotal = totals.outOfTotal,
     )
 }
 

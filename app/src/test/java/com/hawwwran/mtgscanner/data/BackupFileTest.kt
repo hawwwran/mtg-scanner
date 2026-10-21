@@ -26,7 +26,7 @@ class BackupFileTest {
         lang = "en", rarity = "common", imageUrl = "https://cards.scryfall.io/normal/front/x.jpg", priceEur = 0.16,
         priceEurFoil = 0.5, priceUsd = 0.2, priceUsdFoil = null, priceUsdEtched = null, pricesAt = 1_700_000_100_000,
         method = "ZOOMED_LINE", nameAgrees = true, finishes = "nonfoil,foil", starLines = "hou/189", finishByHand = "FOIL",
-        deckId = 7, colorIdentity = "", board = "SIDE", copies = 3,
+        deckId = 7, colorIdentity = "", board = "SIDE", copies = 3, inTotal = false,
     )
 
     @Test
@@ -134,6 +134,7 @@ class BackupFileTest {
         val read = kotlinx.serialization.json.Json.decodeFromString(BackupScan.serializer(), old)
         assertEquals("MAIN", read.board)
         assertEquals(1, read.copies)
+        assertTrue(read.toEntity(deckId = null, photoPath = "").inTotal)
     }
 
     @Test

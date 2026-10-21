@@ -301,6 +301,17 @@ Last updated: 2026-10-21
   more (the full backup's Replace / Add had that double import too, fixed). The scanner holds
   while it is asked. Checked on the phone with Cancel on both (the user's Tayam file; counts
   unchanged).
+- A card out of the total (user, 2026-10-21: "opt-out single card from the price sum"). The
+  card's screen has "Count in the price total"; off, its price is greyed with "not in total" in
+  its deck's list, the card's screen and the scanner's toolbar, and left out of the part's, the
+  deck's and the decks list's sums (it still counts as a card; the deck's line and its row in
+  the decks list say how many are out). The switch flips in the database, so a double tap ends
+  where it started. Backups and the bin keep it. DB v12 (`scans.inTotal`, default counted), rehearsed on a
+  copy of the phone's DB (every table as Room's v12 schema, 2328 scans, 26 decks, 188 deleted,
+  716 card rules kept) and migrated on the phone after a backup (`temp/db-backup-v11-1021`), all
+  kept. Checked on the phone: Bayou in the user's Tayam deck off (main deck's total down by its
+  price, the row marked, "1 not in total" in the decks list), on again, then a double tap (still
+  on).
 
 ## Next
 

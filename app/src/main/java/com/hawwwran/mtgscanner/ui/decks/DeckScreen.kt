@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -191,7 +192,9 @@ fun DeckScreen(
                                 Text(
                                     "${count(totals.cards, "card")} · ${pricing.format(totals.total)}" +
                                         (if (totals.unpriced > 0) " (+${totals.unpriced} without a price)" else "") +
-                                        (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: ""),
+                                        (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: "") +
+                                        // Last: the rows say it too, the price age nowhere else here.
+                                        (if (totals.outOfTotal > 0) " · ${totals.outOfTotal} not in total" else ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -278,7 +281,7 @@ fun DeckScreen(
                     val rows = parts[board] ?: continue
                     if (hasParts) {
                         item(key = "part-${board.name}") {
-                            val total = rows.sumOf { (i, _) -> (totals.prices[i] ?: 0.0) * scans[i].copies }
+                            val total = totals.totalOf(rows.map { it.first })
                             PartHeader(board, rows.sumOf { (i, _) -> scans[i].copies }, pricing.format(total))
                         }
                     }
@@ -388,9 +391,15 @@ private fun ScanRow(
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(price ?: "–", style = MaterialTheme.typography.titleSmall)
+            // Left out of the sums: greyed, as a deck left out of the total is in the decks list.
+            Text(
+                price ?: "–",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (scan.inTotal) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 listOfNotNull(
+                    "not in total".takeUnless { scan.inTotal },
                     "each".takeIf { scan.copies > 1 && price != null },
                     formatPriceAge(scan.pricesAt, now),
                     scan.priceNote?.takeIf { price != null },

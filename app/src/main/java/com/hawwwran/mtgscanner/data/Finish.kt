@@ -49,6 +49,9 @@ interface PricedCopy {
     /** How many of the card the row stands for: a binder pocket can hold several. */
     val copies: Int get() = 1
 
+    /** Its price counts in the sums; the user leaves out a card whose price isn't the collection's (a proxy). */
+    val inTotal: Boolean get() = true
+
     /** The printing's finishes; non-foil and foil when not known (scans from before they were stored). */
     val finishOptions: List<Finish>
         get() = finishes.split(',').mapNotNull { f -> Finish.entries.firstOrNull { it.scryfall == f } }
@@ -67,14 +70,19 @@ interface PricedCopy {
 
 /**
  * What a list of rows adds up to, each row [PricedCopy.copies] times: [cards] counted so,
- * [total] sums the owned finishes' prices as [price] gives them ([prices]: one copy's, per row),
- * [unpriced] copies have none, [oldestPricesAt] is the oldest fetch (null when empty).
+ * [total] sums the owned finishes' prices as [price] gives them ([prices]: one copy's, per row)
+ * of the rows [PricedCopy.inTotal], [outOfTotal] copies are left out, [unpriced] copies counted
+ * have no price, [oldestPricesAt] is the oldest fetch (null when empty).
  */
-class PriceTotals(rows: List<PricedCopy>, price: (PricedCopy) -> Double?) {
+class PriceTotals(private val rows: List<PricedCopy>, price: (PricedCopy) -> Double?) {
     val owned: List<Finish> = rows.map { it.finish }
     val prices: List<Double?> = rows.map(price)
     val cards: Int = rows.sumOf { it.copies }
-    val total: Double = rows.indices.sumOf { (prices[it] ?: 0.0) * rows[it].copies }
-    val unpriced: Int = rows.indices.sumOf { if (prices[it] == null) rows[it].copies else 0 }
+    val total: Double = totalOf(rows.indices)
+    val outOfTotal: Int = rows.sumOf { if (it.inTotal) 0 else it.copies }
+    val unpriced: Int = rows.indices.sumOf { if (rows[it].inTotal && prices[it] == null) rows[it].copies else 0 }
     val oldestPricesAt: Long? = rows.minOfOrNull { it.pricesAt }
+
+    /** The sum over some of the rows (a deck part), by index, left-out rows left out. */
+    fun totalOf(indices: Iterable<Int>): Double = indices.sumOf { if (rows[it].inTotal) (prices[it] ?: 0.0) * rows[it].copies else 0.0 }
 }

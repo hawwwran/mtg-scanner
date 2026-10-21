@@ -26,10 +26,11 @@ class DeckSummaryTest {
         board: String = "MAIN",
         copies: Int = 1,
         name: String = "Card",
+        inTotal: Boolean = true,
     ) = DeckCard(
         deckId = deck, name = name, board = board, copies = copies, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
         priceEur = eur, priceEurFoil = null, priceUsd = null, priceUsdFoil = null, priceUsdEtched = null,
-        finishes = finishes, starLines = "", finishByHand = null,
+        finishes = finishes, starLines = "", finishByHand = null, inTotal = inTotal,
     )
 
     @Test
@@ -52,6 +53,27 @@ class DeckSummaryTest {
         assertEquals(3, s.cards)
         assertEquals(3.0, s.price, 1e-9)
         assertEquals(1, s.unpriced)
+    }
+
+    @Test
+    fun `a card left out of the total still counts as a card, priced or not`() {
+        val proxy = scan(1, "G", eur = 40.0, inTotal = false)
+        val unpricedProxy = scan(1, "G", eur = null, inTotal = false, copies = 2)
+        val s = summarize(listOf(elves), listOf(scan(1, "G", eur = 2.5), proxy, unpricedProxy)).last()
+        assertEquals(4, s.cards)
+        assertEquals(2.5, s.price, 1e-9)
+        assertEquals(0, s.unpriced)
+        assertEquals(3, s.outOfTotal)
+    }
+
+    @Test
+    fun `a part's total leaves out what the deck's does`() {
+        val rows = listOf(scan(1, "G", eur = 2.0, copies = 3), scan(1, "G", eur = 40.0, inTotal = false), scan(1, "G", eur = 1.0, board = "SIDE"))
+        val totals = PriceTotals(rows) { it.priceEurOwned }
+        assertEquals(6.0, totals.totalOf(listOf(0, 1)), 1e-9)
+        assertEquals(7.0, totals.total, 1e-9)
+        assertEquals(1, totals.outOfTotal)
+        assertEquals(listOf(2.0, 40.0, 1.0), totals.prices)
     }
 
     @Test

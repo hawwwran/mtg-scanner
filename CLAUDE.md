@@ -76,7 +76,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   Decks (`DeckEntity`; a scan is one physical card in at most one deck, deleting a deck
   deletes its scans; `inTotal` false leaves a deck of proxies out of the sum over all decks)
   via `DeckRepository`; the deck list reads a lighter row (`DeckCard`) that
-  shares the finish and price logic (`PricedCopy`) with `ScanEntity`. Scan rows are updated
+  shares the finish and price logic (`PricedCopy`) with `ScanEntity`. A scan's own `inTotal`
+  (the card's screen) leaves one card out of every sum (`PriceTotals`: deck, part, decks list);
+  it still counts as a card. Scan rows are updated
   only through `ScanRepository`, under its lock (upgrade and changePrinting write whole rows),
   including `refreshPrices` and the color identity backfill, which fetch through Scryfall's
   `/cards/collection` (75 ids per request); `pricesAt` says when a scan's prices were fetched.
@@ -282,9 +284,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 11 (4: deck parts, 5: the `trash`
+  Scryfall has no EUR price for etched). Scan DB is version 12 (4: deck parts, 5: the `trash`
   table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`, 9: `decks.kind`,
-  10: `scans.copies`, 11: `decks.format` and the `card_rules` table); Room schemas are exported
+  10: `scans.copies`, 11: `decks.format` and the `card_rules` table, 12: `scans.inTotal`); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

@@ -282,6 +282,9 @@ class ScanRepository(
     /** More or fewer copies ([delta]), kept within 1 to [MAX_COPIES]; under the lock, as whole-row writes are. */
     suspend fun addCopies(id: Long, delta: Int) = updates.withLock { dao.addCopies(id, delta, MAX_COPIES) }
 
+    /** The card's price in the sums (deck, part, all decks) or out of them, the other way than now. */
+    suspend fun flipInTotal(id: Long) = updates.withLock { dao.flipInTotal(id) }
+
     /** A card moved into a binder meanwhile stays main. */
     suspend fun setBoard(id: Long, board: Board) = updates.withLock {
         dao.get(id)?.let { dao.setBoard(id, partIn(it.deckId, board).name) }

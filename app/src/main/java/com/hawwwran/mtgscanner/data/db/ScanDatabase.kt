@@ -102,6 +102,7 @@ data class ScanEntity(
      */
     @ColumnInfo(defaultValue = "en") val printingLang: String = "en",
     @ColumnInfo(defaultValue = "1") override val copies: Int = 1,
+    @ColumnInfo(defaultValue = "1") override val inTotal: Boolean = true,
 ) : PricedCopy {
     /** A card added by name has none ([photoPath] empty). */
     val hasPhoto: Boolean get() = photoPath.isNotEmpty()
@@ -156,7 +157,7 @@ interface ScanDao {
 
     @Query(
         "SELECT deckId, name, board, copies, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
-            "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand FROM scans",
+            "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand, inTotal FROM scans",
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
 
@@ -189,6 +190,10 @@ interface ScanDao {
 
     @Query("UPDATE scans SET board = :board WHERE id = :id")
     suspend fun setBoard(id: Long, board: String)
+
+    /** A flip, not a value: two quick taps on the switch cancel out instead of both setting what the first saw. */
+    @Query("UPDATE scans SET inTotal = NOT inTotal WHERE id = :id")
+    suspend fun flipInTotal(id: Long)
 
     /** Relative, so quick taps add up instead of each setting the count it saw. */
     @Query("UPDATE scans SET copies = MAX(1, MIN(:max, copies + :delta)) WHERE id = :id")
@@ -229,6 +234,7 @@ data class DeckCard(
     override val finishes: String,
     override val starLines: String,
     override val finishByHand: String?,
+    override val inTotal: Boolean,
 ) : PricedCopy
 
 /**
@@ -337,7 +343,7 @@ interface CardRulesDao {
     suspend fun get(names: List<String>): List<CardRulesEntity>
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class, CardRulesEntity::class], version = 11)
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class, CardRulesEntity::class], version = 12)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -426,6 +432,13 @@ abstract class ScanDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS `card_rules` (`name` TEXT NOT NULL, `legalities` TEXT NOT NULL, `typeLine` TEXT NOT NULL, " +
                         "`oracleText` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`name`))",
                 )
+            }
+        }
+
+        /** Cards left out of the price sums; every card so far counts. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scans ADD COLUMN inTotal INTEGER NOT NULL DEFAULT 1")
             }
         }
 
