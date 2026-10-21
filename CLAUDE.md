@@ -177,6 +177,16 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   `backup.json` (every scan column but ids and the photo path, decks by a key) and the photos
   under `photos/`; a new `ScanEntity` column has to go into `BackupScan` too. Import stages
   first and inserts in one transaction.
+- Forge decks (`.dck`; `data/ForgeDeck.kt` parses and resolves, pure; `ForgeImport` reads the
+  file and adds): the same pickers as backups take them (a ZIP is a backup, anything else is
+  parsed as a Forge deck): a deck's ⋮ imports into it, Settings makes a new deck (its format
+  from `Deck Type` where the app has it). `[Main]`, `[Sideboard]`, `[Commander]` become parts;
+  the variants' sections (`[Planes]`, ...) are left out and counted. Printings are looked up
+  through `/cards/collection` in rounds (set + number, name in the set with the art index of
+  older files, name alone, then `cardByName` one by one); split cards go by their first half
+  there (Scryfall finds "Fire", not "Fire // Ice"). Cards come in without photos
+  (`ScanSource.IMPORT`, `Method.SEARCH` or `SEARCH_DEFAULT`), a "+" after the name as the
+  foil pick; names Scryfall doesn't know are left out and named in the toast.
 - A scan keeps the English printing's data (`scryfallId`, prices: Scryfall prices no other
   language; the user: "use EN prices"); `lang` is the physical card's language and `imageUrl` its
   picture in it when Scryfall has one (`Localized`, `ScryfallClient.localized`); `printingLang`

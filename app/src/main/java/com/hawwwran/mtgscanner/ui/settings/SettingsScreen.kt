@@ -38,9 +38,10 @@ import com.hawwwran.mtgscanner.data.Backups
 import com.hawwwran.mtgscanner.data.Money
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.ui.count
+import com.hawwwran.mtgscanner.ui.decks.IMPORT_TYPES
 import com.hawwwran.mtgscanner.ui.decks.ZIP
-import com.hawwwran.mtgscanner.ui.decks.ZIP_TYPES
 import com.hawwwran.mtgscanner.ui.decks.fileName
+import com.hawwwran.mtgscanner.ui.decks.forgeImported
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.then
@@ -69,6 +70,9 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         container.inBackground(context, "Couldn't import") {
+            container.forgeImport.read(uri)?.let { forge ->
+                return@inBackground forgeImported(container.forgeImport.importAsDeck(forge), into = false) to null
+            }
             val staged = backups.read(uri)
             if (staged.backup.kind == Backup.Kind.DECK) imported(backups.import(staged, Backups.Target.AsSaved)) to null else null to staged
         }.then(container) { (done, full) ->
@@ -112,8 +116,8 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
             Action("Export everything…", "Every deck and card with its photos, and these settings") {
                 exportAll.launch(fileName("MTG scanner backup", "zip"))
             }
-            Action("Import…", "A deck file comes back as its deck; a full backup replaces or adds to what is here") {
-                importFile.launch(ZIP_TYPES)
+            Action("Import…", "A deck file comes back as its deck, a Forge deck (.dck) becomes one; a full backup replaces or adds to what is here") {
+                importFile.launch(IMPORT_TYPES)
             }
             Action("Recently deleted", "Cards deleted in the last $TRASH_DAYS days, to restore") { onTrash() }
 

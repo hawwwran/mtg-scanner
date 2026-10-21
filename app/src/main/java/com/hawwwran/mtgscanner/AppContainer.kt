@@ -11,6 +11,7 @@ import com.hawwwran.mtgscanner.data.Backups
 import com.hawwwran.mtgscanner.data.CardRulesRepository
 import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ExchangeRates
+import com.hawwwran.mtgscanner.data.ForgeImport
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.ScanRepository
 import com.hawwwran.mtgscanner.data.Settings
@@ -75,6 +76,7 @@ class AppContainer(app: Application) {
     )
 
     val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans)
+    val forgeImport = ForgeImport(app.contentResolver, scryfall, scans)
 
     /** How every price shows: the chosen currency, converted with the latest rates. */
     val pricing: StateFlow<Pricing> = combine(settings.money, rates.rates) { money, rates -> Pricing(money, rates) }

@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.room.withTransaction
+import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.db.TrashEntity
@@ -29,7 +30,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
 
-enum class ScanSource { CAMERA, GALLERY, SEARCH }
+enum class ScanSource { CAMERA, GALLERY, SEARCH, IMPORT }
 
 enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
 
@@ -105,6 +106,39 @@ class ScanRepository(
             .withMatch(Resolution.Found(card, method, nameAgrees = null))
             .copy(deckId = deckId)
         return insertInto(scan, deckId, board).also { rememberRules(listOf(card)) }
+    }
+
+    /**
+     * The cards of an imported deck file, all or none, without photos: into [deckId] (null =
+     * Unsorted, as is a deck deleted meanwhile), or into [newDeck], made in the same transaction.
+     * A deck gets a row per card, as scanned; a binder one per printing and finish, holding
+     * the copies (as many rows as [MAX_COPIES] needs). Returns the deck's id, null for Unsorted.
+     */
+    suspend fun addImported(cards: List<ImportedCard>, deckId: Long?, newDeck: DeckEntity? = null): Long? = withContext(NonCancellable) {
+        val into = updates.withLock {
+            db.withTransaction {
+                val deck = if (newDeck != null) newDeck.copy(id = db.decks().insert(newDeck)) else deckId?.let { db.decks().get(it) }
+                val now = System.currentTimeMillis()
+                val binder = deck?.deckKind == DeckKind.BINDER
+                val rows = if (!binder) cards else cards.groupBy { it.card.id to it.finish }.values.map { same ->
+                    ImportedCard(same[0].card, same.any { it.exact }, same.sumOf { it.count }, Board.MAIN, same[0].finish)
+                }
+                for (c in rows) {
+                    val method = if (c.exact) Method.SEARCH else Method.SEARCH_DEFAULT
+                    val scan = ScanEntity(createdAt = now, source = ScanSource.IMPORT.name, photoPath = "", ocrText = "")
+                        .withMatch(Resolution.Found(c.card, method, nameAgrees = null))
+                        .copy(deckId = deck?.id, board = (if (deck?.hasParts == true) c.board else Board.MAIN).name, finishByHand = c.finish?.name)
+                    if (binder) {
+                        (c.count downTo 1 step MAX_COPIES).forEach { left -> dao.insert(scan.copy(copies = minOf(left, MAX_COPIES))) }
+                    } else {
+                        repeat(c.count) { dao.insert(scan) }
+                    }
+                }
+                deck?.id
+            }
+        }
+        rememberRules(cards.map { it.card }.distinctBy { it.id })
+        into
     }
 
     /**
@@ -475,6 +509,9 @@ class ScanRepository(
         val trashJson = Json { ignoreUnknownKeys = true }
     }
 }
+
+/** [count] copies of [card] in a deck file's [board]; [exact] when the file named the printing; [finish] when it said foil. */
+class ImportedCard(val card: ScryfallCard, val exact: Boolean, val count: Int, val board: Board, val finish: Finish?)
 
 /** How long Recently deleted keeps a card. */
 const val TRASH_DAYS = 30L

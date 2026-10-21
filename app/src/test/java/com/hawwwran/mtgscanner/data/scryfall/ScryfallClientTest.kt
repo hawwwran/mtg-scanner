@@ -5,11 +5,13 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import okio.Buffer
 
 /** Online-only printings never come back from a lookup (user requirement). Scryfall is faked. */
 class ScryfallClientTest {
@@ -19,8 +21,9 @@ class ScryfallClientTest {
             """"lang":"en","rarity":"rare","digital":$digital,"promo":$promo,"oracle_id":"lotus"}"""
 
     /** Path + query to response body; anything else is a 404. */
-    private fun client(routes: Map<String, String>): ScryfallClient {
+    private fun client(routes: Map<String, String>, seen: (Request) -> Unit = {}): ScryfallClient {
         val fake = Interceptor { chain ->
+            seen(chain.request())
             val url = chain.request().url
             val key = url.encodedPath + (url.query?.let { "?$it" } ?: "")
             val body = routes[key]
@@ -74,6 +77,19 @@ class ScryfallClientTest {
     fun `cards by id come in one collection request, online-only ones left out`() = runBlocking {
         val batch = routes + ("/cards/collection" to """{"data":[${card("lea", "232")},${card("vma", "4", digital = true)}]}""")
         assertEquals(setOf("lea-232"), client(batch).cardsById(listOf("lea-232", "vma-4", "gone-1")).keys)
+    }
+
+    @Test
+    fun `identifiers are sent without the fields they leave out, online-only answers dropped`() = runBlocking {
+        val batch = routes + ("/cards/collection" to """{"data":[${card("lea", "232")},${card("vma", "4", digital = true)}]}""")
+        var sent = ""
+        val scryfall = client(batch) { request -> request.body?.let { sent = Buffer().also(it::writeTo).readUtf8() } }
+        val ids = listOf(CardIdentifier(set = "lea", collectorNumber = "232"), CardIdentifier(name = "Black Lotus", set = "vma"))
+        assertEquals(listOf("lea-232"), scryfall.cardsByIdentifier(ids).map { it.id })
+        assertEquals(
+            """{"identifiers":[{"set":"lea","collector_number":"232"},{"name":"Black Lotus","set":"vma"}]}""",
+            sent,
+        )
     }
 
     @Test

@@ -53,6 +53,7 @@ import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.Finish
 import com.hawwwran.mtgscanner.data.Money
 import com.hawwwran.mtgscanner.data.Pricing
+import com.hawwwran.mtgscanner.data.ScanSource
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.data.db.ScanEntity
 import com.hawwwran.mtgscanner.data.priceNote
@@ -255,6 +256,7 @@ private fun LabeledImage(label: String, model: Any?, modifier: Modifier, onClick
 @Composable
 private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
     val now by rememberNow()
+    val added = if (s.source == ScanSource.IMPORT.name) "Imported from a deck file" else "Added by name"
     val method = when (s.method) {
         Method.COLLECTOR_LINE.name -> "Bottom line (exact printing)"
         Method.SET_AND_NAME.name -> "Title + set code (number not read)"
@@ -265,8 +267,8 @@ private fun Details(s: ScanEntity, owned: Finish, options: List<Finish>) {
         Method.TITLE_AND_IMAGE.name -> "Title + picture (printing by image match)"
         Method.IMAGE.name -> "Picture only (no readable text)"
         Method.MANUAL.name -> "Chosen by hand"
-        Method.SEARCH.name -> "Added by name"
-        Method.SEARCH_DEFAULT.name -> "Added by name (Scryfall's printing, may differ)"
+        Method.SEARCH.name -> added
+        Method.SEARCH_DEFAULT.name -> "$added (Scryfall's printing, may differ)"
         else -> "Title only (printing may differ)"
     }
     val finish = owned.label.replaceFirstChar { it.uppercase() } + when {

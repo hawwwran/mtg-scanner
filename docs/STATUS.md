@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-19
+Last updated: 2026-10-21
 
 ## Done
 
@@ -276,6 +276,21 @@ Last updated: 2026-10-19
   format set): Dr. Who's 13 results (Duel Commander, PreDH, Pauper Commander, Brawl, Oathbreaker
   each with its own first problem), legality dated by Scryfall's data; the user's Goblin
   commander deck has a non-basic card twice ("2 over the copy limit" in Commander).
+
+- Forge deck import (user, 2026-10-21): `.dck` files (Forge, the MTG rules engine) go
+  through the same Import as backups: a deck's ⋮ "Import cards…" adds the file's cards to it,
+  Settings' "Import…" makes a new deck named as the file says (format set for Forge's
+  Commander and Oathbreaker; its Brawl may be either kind, its Pauper is a singleton variant). Main, sideboard and commander keep their parts (a binder
+  or Unsorted takes them all as main; a binder one row per printing with its copies); planes,
+  schemes and the like are left out and counted in the toast. Printings as the file names them
+  (set and number, or the art index of older files), else Scryfall's paper default; cards Scryfall
+  doesn't know (Alchemy's "A-" cards, typos) are left out and named. No photos, as cards added by
+  name. Checked against real Scryfall on a sample deck (BLC commander, M10 Plains by art index
+  3 = #232, Fire // Ice, Delver, Bonecrusher, Æther Vial, the MTGO default of Black Lotus to
+  LEA, an Alchemy card and a made-up name reported). On the phone: the picker offers `.dck`
+  files, and Settings' import of a test file made the deck as written (Commander format, the
+  commander, four foil Bolts, Plains #232, sideboard, the two unknown cards logged). Not yet:
+  the deck menu's import and the toast (the phone left mid-test).
 
 ## Next
 

@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.hawwwran.mtgscanner.data.Backup
 import com.hawwwran.mtgscanner.data.Backups
+import com.hawwwran.mtgscanner.data.ForgeImport
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.inBackground
@@ -25,9 +26,9 @@ import java.time.LocalDate
 /**
  * File actions for the decks on one screen: export a deck as a backup (cards, photos, everything
  * an import needs to bring it back as it was), its decklist (the text other tools take) to a file
- * or the clipboard, and import a deck file's cards into a deck. [deckId] null = Unsorted. One set
- * of system pickers serves every deck; which deck asked is kept across the picker (also when the
- * system recreates the screen meanwhile).
+ * or the clipboard, and import a deck file's cards into a deck (a deck backup's, or a Forge
+ * deck's). [deckId] null = Unsorted. One set of system pickers serves every deck; which deck
+ * asked is kept across the picker (also when the system recreates the screen meanwhile).
  */
 class DeckFiles internal constructor(
     val export: (deckId: Long?, name: String) -> Unit,
@@ -61,10 +62,13 @@ fun rememberDeckFiles(): DeckFiles {
         container.inBackground(context, "Couldn't export the list") { backups.writeText(uri, backups.decklist(deckId)) }
             .then(container) { toast(context, "List of $name saved") }
     }
-    val importZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val (deckId, name) = asked() to askedName
         container.inBackground(context, "Couldn't import") {
+            container.forgeImport.read(uri)?.let { forge ->
+                return@inBackground forgeImported(container.forgeImport.importInto(forge, deckId, name), into = true)
+            }
             val staged = backups.read(uri)
             if (staged.backup.kind == Backup.Kind.DECK) {
                 "Added ${count(backups.import(staged, Backups.Target.IntoDeck(deckId)).cards, "card")} to $name"
@@ -93,9 +97,23 @@ fun rememberDeckFiles(): DeckFiles {
         },
         importCards = { deckId, name ->
             noteAsked(deckId, name)
-            importZip.launch(ZIP_TYPES)
+            importFile.launch(IMPORT_TYPES)
         },
     )
+}
+
+/**
+ * What a Forge deck's import did: "Added 58 cards to Goblins" ([into]) or "Imported Goblins (58
+ * cards)", then the first cards Scryfall didn't know (Android 12 on shows two lines of a toast)
+ * and the cards of sections left out.
+ */
+internal fun forgeImported(result: ForgeImport.Imported, into: Boolean): String {
+    val added = count(result.cards, "card")
+    val missing = result.missing.takeIf { it.isNotEmpty() }?.let { names ->
+        "; not found: " + names.take(2).joinToString(", ") + if (names.size > 2) " and ${names.size - 2} more" else ""
+    }.orEmpty()
+    val leftOut = if (result.leftOut > 0) "; ${count(result.leftOut, "card")} of other sections left out" else ""
+    return (if (into) "Added $added to ${result.deckName}" else "Imported ${result.deckName} ($added)") + missing + leftOut
 }
 
 /** "Green deck 2026-10-16.zip": the name without the characters file systems refuse. */
@@ -104,4 +122,5 @@ internal fun fileName(name: String, extension: String) = "${name.replace(UNSAFE,
 private val UNSAFE = Regex("""[\\/:*?"<>|]""")
 
 internal const val ZIP = "application/zip"
-internal val ZIP_TYPES = arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream")
+/** Backups and Forge decks (`.dck`, which most file providers call octet-stream or text). */
+internal val IMPORT_TYPES = arrayOf(ZIP, "application/x-zip-compressed", "application/octet-stream", "text/*")

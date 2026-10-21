@@ -211,13 +211,22 @@ class ScryfallClient(private val http: OkHttpClient) {
      * Ids Scryfall no longer knows are left out. Cached copies of the printings are replaced.
      */
     fun freshCards(ids: Collection<String>): Flow<List<ScryfallCard>> = flow {
-        for (chunk in ids.distinct().chunked(COLLECTION_MAX)) {
-            val body = json.encodeToString(CollectionRequest.serializer(), CollectionRequest(chunk.map { CollectionId(it) }))
-            val response = postRequired(url("cards", "collection"), body)
-            // A few hundred KB of JSON per batch: decoded off whatever thread collects.
-            val cards = withContext(Dispatchers.Default) { json.decodeFromString<CollectionResponse>(response).data.also(::recache) }
-            emit(cards)
-        }
+        for (chunk in ids.distinct().chunked(COLLECTION_MAX)) emit(collection(chunk.map { CardIdentifier(id = it) }))
+    }
+
+    /**
+     * Cards by name, name and set, or set and collector number, one request per 75. The answer
+     * leaves out what Scryfall doesn't know, so the caller matches cards to identifiers; online-only
+     * printings are left out too.
+     */
+    suspend fun cardsByIdentifier(ids: Collection<CardIdentifier>): List<ScryfallCard> =
+        ids.distinct().chunked(COLLECTION_MAX).flatMap { collection(it) }.filterNot { it.digital }
+
+    private suspend fun collection(ids: List<CardIdentifier>): List<ScryfallCard> {
+        val body = json.encodeToString(CollectionRequest.serializer(), CollectionRequest(ids))
+        val response = postRequired(url("cards", "collection"), body)
+        // A few hundred KB of JSON per batch: decoded off whatever thread collects.
+        return withContext(Dispatchers.Default) { json.decodeFromString<CollectionResponse>(response).data.also(::recache) }
     }
 
     private fun recache(fresh: List<ScryfallCard>) {
@@ -409,11 +418,17 @@ private class Throttle(private val intervalMs: Long) {
     }
 }
 
+/** One card as Scryfall's collection endpoint takes it: by id, name, name and set, or set and number. */
 @Serializable
-private data class CollectionId(val id: String)
+data class CardIdentifier(
+    val id: String? = null,
+    val name: String? = null,
+    val set: String? = null,
+    @SerialName("collector_number") val collectorNumber: String? = null,
+)
 
 @Serializable
-private data class CollectionRequest(val identifiers: List<CollectionId>)
+private data class CollectionRequest(val identifiers: List<CardIdentifier>)
 
 @Serializable
 private data class CollectionResponse(val data: List<ScryfallCard>)

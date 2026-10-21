@@ -38,6 +38,9 @@ class SearchQuery(text: String) {
     override fun toString() = key
 }
 
+/** [text] as a search compares it: lowercased, without accents, punctuation runs as one space. */
+fun foldName(text: String): String = Folded(text).text
+
 /**
  * [original] lowercased without accents, every run of anything but letters and digits one space,
  * trimmed: [com.hawwwran.mtgscanner.recognition.NameMatcher.normalise], done a character at a
