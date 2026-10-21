@@ -14,6 +14,7 @@ import androidx.navigation.navArgument
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
 import com.hawwwran.mtgscanner.ui.decks.DeckScreen
 import com.hawwwran.mtgscanner.ui.decks.DecksScreen
+import com.hawwwran.mtgscanner.ui.decks.ForgeImportDialog
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
 import com.hawwwran.mtgscanner.ui.photo.DeckCoverScreen
 import com.hawwwran.mtgscanner.ui.photo.RetakePhotoScreen
@@ -27,7 +28,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MtgScannerTheme { AppNavigation() } }
+        setContent {
+            MtgScannerTheme {
+                AppNavigation()
+                // Over whichever screen is shown: a deck's menu and Settings both ask it.
+                ForgeImportDialog()
+            }
+        }
     }
 }
 

@@ -180,7 +180,9 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
 - Forge decks (`.dck`; `data/ForgeDeck.kt` parses and resolves, pure; `ForgeImport` reads the
   file and adds): the same pickers as backups take them (a ZIP is a backup, anything else is
   parsed as a Forge deck): a deck's ⋮ imports into it, Settings makes a new deck (its format
-  from `Deck Type` where the app has it). `[Main]`, `[Sideboard]`, `[Commander]` become parts;
+  from `Deck Type` where the app has it). Nothing is imported before the user confirms the
+  deck's name, format and card count (`ForgeImportDialog`, at the app's root, asked through
+  `ForgeImport.awaiting`, so either screen can ask and a configuration change keeps it). `[Main]`, `[Sideboard]`, `[Commander]` become parts;
   the variants' sections (`[Planes]`, ...) are left out and counted. Printings are looked up
   through `/cards/collection` in rounds (set + number, name in the set with the art index of
   older files, name alone, then `cardByName` one by one); split cards go by their first half

@@ -132,6 +132,9 @@ fun ScanScreen(
     LaunchedEffect(editing) { vm.holdScanning("edition sheet", editing != null) }
     LaunchedEffect(comparing) { vm.holdScanning("comparison", comparing != null) }
     LaunchedEffect(choosing) { vm.holdScanning("likely cards", choosing != null) }
+    // The Forge import question shows over any screen, this one too.
+    val forgeAsked by container.forgeImport.awaiting.collectAsStateWithLifecycle()
+    LaunchedEffect(forgeAsked != null) { vm.holdScanning("forge import", forgeAsked != null) }
     // A scan gone from the toolbar (deleted, or moved out of the deck) closes what was open for
     // it; an undo doesn't reopen it.
     val recentIds = remember(state.recent) { state.recent.map { it.id } }

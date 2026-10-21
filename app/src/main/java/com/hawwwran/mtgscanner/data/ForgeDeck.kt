@@ -12,6 +12,9 @@ import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
  * "Commander", ...).
  */
 data class ForgeDeck(val name: String?, val deckType: String?, val cards: List<ForgeCard>) {
+    /** What the deck is called here: its name in the file, else a stand-in. */
+    val title: String get() = name?.trim()?.ifEmpty { null } ?: "Imported deck"
+
     /**
      * The format the app checks such a deck against. Forge's others don't match one of the app's:
      * its Brawl may be either kind, its Pauper is a 60-card singleton.

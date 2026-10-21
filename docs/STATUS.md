@@ -294,6 +294,13 @@ Last updated: 2026-10-21
   lines): "Added 12 cards to …, 1 from other sections left out, 2 not found: …". The user's own
   `Tayam_The_Living_Toolbox.dck` (names only, no sets) resolves whole off the phone: 100 cards
   in 7 s, Scryfall's default printings.
+  Confirm first (user, same day: "I want to see that I chose the correct file"): a picked
+  `.dck` shows its name, format and cards per part ("100 cards: 1 commander, 99 main deck"),
+  what stays out, and where it goes (into a deck it keeps its own format; a binder or Unsorted
+  takes every part as one list); Import adds it, Cancel nothing, a second tap on Import nothing
+  more (the full backup's Replace / Add had that double import too, fixed). The scanner holds
+  while it is asked. Checked on the phone with Cancel on both (the user's Tayam file; counts
+  unchanged).
 
 ## Next
 

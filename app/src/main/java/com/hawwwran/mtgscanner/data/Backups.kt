@@ -87,10 +87,8 @@ class Backups(
         _awaiting.value = staged
     }
 
-    /** The question is answered (the import runs) or dropped ([discard] too). */
-    fun answered(staged: Staged) {
-        _awaiting.compareAndSet(staged, null)
-    }
+    /** The question is answered (the import runs) or dropped ([discard] too); false when it already was (a second tap). */
+    fun answered(staged: Staged): Boolean = _awaiting.compareAndSet(staged, null)
 
     suspend fun read(uri: Uri): Staged = withContext(Dispatchers.IO) {
         photoDir.mkdirs()

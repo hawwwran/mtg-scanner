@@ -21,6 +21,7 @@ import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.then
 import com.hawwwran.mtgscanner.ui.toast
+import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 
 /**
@@ -67,7 +68,9 @@ fun rememberDeckFiles(): DeckFiles {
         val (deckId, name) = asked() to askedName
         container.inBackground(context, "Couldn't import") {
             container.forgeImport.read(uri)?.let { forge ->
-                return@inBackground forgeImported(container.forgeImport.importInto(forge, deckId, name), into = true)
+                val hasParts = deckId != null && container.decks.observe(deckId).first()?.hasParts == true
+                container.forgeImport.ask(ForgeImport.Pending(forge, ForgeImport.Target.IntoDeck(deckId, name, hasParts)))
+                return@inBackground null
             }
             val staged = backups.read(uri)
             if (staged.backup.kind == Backup.Kind.DECK) {
@@ -100,19 +103,6 @@ fun rememberDeckFiles(): DeckFiles {
             importFile.launch(IMPORT_TYPES)
         },
     )
-}
-
-/**
- * What a Forge deck's import did: "Added 58 cards to Goblins" ([into]) or "Imported Goblins: 58
- * cards", the cards of sections left out, then the cards Scryfall didn't know, counted before
- * they are named: Android 12 on cuts a toast after two lines.
- */
-internal fun forgeImported(result: ForgeImport.Imported, into: Boolean): String {
-    val added = count(result.cards, "card")
-    val head = if (into) "Added $added to ${result.deckName}" else "Imported ${result.deckName}: $added"
-    val leftOut = if (result.leftOut > 0) ", ${result.leftOut} from other sections left out" else ""
-    val missing = if (result.missing.isEmpty()) "" else ", ${result.missing.size} not found: ${result.missing.joinToString(", ")}"
-    return head + leftOut + missing
 }
 
 /** "Green deck 2026-10-16.zip": the name without the characters file systems refuse. */

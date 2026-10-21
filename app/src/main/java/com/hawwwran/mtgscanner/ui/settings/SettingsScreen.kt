@@ -35,13 +35,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawwwran.mtgscanner.BuildConfig
 import com.hawwwran.mtgscanner.data.Backup
 import com.hawwwran.mtgscanner.data.Backups
+import com.hawwwran.mtgscanner.data.ForgeImport
 import com.hawwwran.mtgscanner.data.Money
 import com.hawwwran.mtgscanner.data.TRASH_DAYS
 import com.hawwwran.mtgscanner.ui.count
 import com.hawwwran.mtgscanner.ui.decks.IMPORT_TYPES
 import com.hawwwran.mtgscanner.ui.decks.ZIP
 import com.hawwwran.mtgscanner.ui.decks.fileName
-import com.hawwwran.mtgscanner.ui.decks.forgeImported
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.then
@@ -71,7 +71,8 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         container.inBackground(context, "Couldn't import") {
             container.forgeImport.read(uri)?.let { forge ->
-                return@inBackground forgeImported(container.forgeImport.importAsDeck(forge), into = false) to null
+                container.forgeImport.ask(ForgeImport.Pending(forge, ForgeImport.Target.NewDeck))
+                return@inBackground null to null
             }
             val staged = backups.read(uri)
             if (staged.backup.kind == Backup.Kind.DECK) imported(backups.import(staged, Backups.Target.AsSaved)) to null else null to staged
@@ -130,13 +131,14 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
 
     pending?.let { staged ->
         val backup = staged.backup
-        val finish = { target: Backups.Target ->
-            backups.answered(staged)
+        val finish = finish@{ target: Backups.Target ->
+            // A second tap before the dialog went would import it twice.
+            if (!backups.answered(staged)) return@finish
             container.inBackground(context, "Couldn't import") { imported(backups.import(staged, target)) }
                 .then(container) { toast(context, it) }
         }
-        val cancel = {
-            backups.answered(staged)
+        val cancel = cancel@{
+            if (!backups.answered(staged)) return@cancel
             container.appScope.launch { backups.discard(staged) }
         }
         AlertDialog(

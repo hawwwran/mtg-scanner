@@ -8,16 +8,42 @@ import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
 
 /**
- * Forge deck files ([ForgeDeck]) into a deck: every card looked up on Scryfall first, then all
- * added at once ([ScanRepository.addImported]), without photos, as cards added by name are. A
- * card Scryfall doesn't know (a typo, an online-only card) is left out and named in the result.
+ * Forge deck files ([ForgeDeck]) into a deck: read, shown to the user to confirm it is the file
+ * meant ([awaiting]), then every card looked up on Scryfall and all added at once
+ * ([ScanRepository.addImported]), without photos, as cards added by name are. A card Scryfall
+ * doesn't know (a typo, an online-only card) is left out and named in the result.
  */
 class ForgeImport(private val resolver: ContentResolver, private val scryfall: ScryfallClient, private val scans: ScanRepository) {
+
+    /** Where a confirmed deck goes. */
+    sealed interface Target {
+        data object NewDeck : Target
+
+        /** [deckId] null = Unsorted; [hasParts] false for it and a binder, whose cards are all main. */
+        data class IntoDeck(val deckId: Long?, val name: String, val hasParts: Boolean) : Target
+    }
+
+    /** A deck read and waiting for the user's yes. */
+    class Pending(val deck: ForgeDeck, val target: Target)
+
+    private val _awaiting = MutableStateFlow<Pending?>(null)
+
+    /** Kept here rather than on the screen that picked the file, which a configuration change or leaving would drop. */
+    val awaiting: StateFlow<Pending?> = _awaiting
+
+    fun ask(pending: Pending) {
+        _awaiting.value = pending
+    }
+
+    /** The question is answered (the import runs) or dropped; false when it already was (a second tap). */
+    fun answered(pending: Pending): Boolean = _awaiting.compareAndSet(pending, null)
 
     /**
      * The deck in the file, named after the file when it names none; null for a ZIP (a backup of
@@ -34,6 +60,8 @@ class ForgeImport(private val resolver: ContentResolver, private val scryfall: S
             (head.copyOf(headRead) + rest.copyOf(restRead)).decodeToString()
         } ?: throw IOException("Can't read that file")
         val deck = parseForgeDeck(text) ?: throw IOException("Not a backup or a Forge deck")
+        // Said before the user is asked about a deck with nothing to import.
+        checkImportable(deck)
         if (!deck.name.isNullOrBlank()) return@withContext deck
         val file = displayName(uri)?.let { if (it.endsWith(".dck", ignoreCase = true)) it.dropLast(4) else it }
         deck.copy(name = file?.ifBlank { null })
@@ -71,18 +99,17 @@ class ForgeImport(private val resolver: ContentResolver, private val scryfall: S
 
     /** As a new deck, in the format its Deck Type names, if the app has it. */
     suspend fun importAsDeck(deck: ForgeDeck): Imported {
-        val name = deck.name?.trim()?.ifEmpty { null } ?: DEFAULT_NAME
-        val entity = DeckEntity(name = name, createdAt = System.currentTimeMillis(), format = deck.format?.key)
+        val entity = DeckEntity(name = deck.title, createdAt = System.currentTimeMillis(), format = deck.format?.key)
         return import(deck) { cards ->
             scans.addImported(cards, null, entity)
-            name
+            deck.title
         }
     }
 
     /** [add] puts the cards in and names where they went. */
     private suspend fun import(deck: ForgeDeck, add: suspend (List<ImportedCard>) -> String): Imported {
+        checkImportable(deck)
         val (kept, leftOut) = deck.cards.partition { it.board != null }
-        if (kept.isEmpty()) throw IOException(if (leftOut.isEmpty()) "No cards in that deck file" else "No main deck, sideboard or commander in that file")
         val found = resolveForge(
             kept.map { it.printing }.distinct(),
             lookup = scryfall::cardsByIdentifier,
@@ -99,6 +126,12 @@ class ForgeImport(private val resolver: ContentResolver, private val scryfall: S
         return Imported(add(cards), cards.sumOf { it.count }, missing, leftOut.sumOf { it.count })
     }
 
+    private fun checkImportable(deck: ForgeDeck) {
+        if (deck.cards.none { it.board != null }) {
+            throw IOException(if (deck.cards.isEmpty()) "No cards in that deck file" else "No main deck, sideboard or commander in that file")
+        }
+    }
+
     /** A foil line's finish, as a foil star read off the card would make it; a printing with no shiny finish stays as printed. */
     private fun foilFinish(card: ScryfallCard): Finish? {
         val options = card.finishes.mapNotNull { f -> Finish.entries.firstOrNull { it.scryfall == f } }
@@ -107,7 +140,6 @@ class ForgeImport(private val resolver: ContentResolver, private val scryfall: S
 
     private companion object {
         const val TAG = "ForgeImport"
-        const val DEFAULT_NAME = "Imported deck"
         const val UNSORTED = "Unsorted"
 
         // A deck file is a few KB; anything this big is something else.
