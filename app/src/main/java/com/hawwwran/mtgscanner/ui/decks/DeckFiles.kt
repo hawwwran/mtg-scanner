@@ -103,17 +103,16 @@ fun rememberDeckFiles(): DeckFiles {
 }
 
 /**
- * What a Forge deck's import did: "Added 58 cards to Goblins" ([into]) or "Imported Goblins (58
- * cards)", then the first cards Scryfall didn't know (Android 12 on shows two lines of a toast)
- * and the cards of sections left out.
+ * What a Forge deck's import did: "Added 58 cards to Goblins" ([into]) or "Imported Goblins: 58
+ * cards", the cards of sections left out, then the cards Scryfall didn't know, counted before
+ * they are named: Android 12 on cuts a toast after two lines.
  */
 internal fun forgeImported(result: ForgeImport.Imported, into: Boolean): String {
     val added = count(result.cards, "card")
-    val missing = result.missing.takeIf { it.isNotEmpty() }?.let { names ->
-        "; not found: " + names.take(2).joinToString(", ") + if (names.size > 2) " and ${names.size - 2} more" else ""
-    }.orEmpty()
-    val leftOut = if (result.leftOut > 0) "; ${count(result.leftOut, "card")} of other sections left out" else ""
-    return (if (into) "Added $added to ${result.deckName}" else "Imported ${result.deckName} ($added)") + missing + leftOut
+    val head = if (into) "Added $added to ${result.deckName}" else "Imported ${result.deckName}: $added"
+    val leftOut = if (result.leftOut > 0) ", ${result.leftOut} from other sections left out" else ""
+    val missing = if (result.missing.isEmpty()) "" else ", ${result.missing.size} not found: ${result.missing.joinToString(", ")}"
+    return head + leftOut + missing
 }
 
 /** "Green deck 2026-10-16.zip": the name without the characters file systems refuse. */

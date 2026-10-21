@@ -287,10 +287,13 @@ Last updated: 2026-10-21
   doesn't know (Alchemy's "A-" cards, typos) are left out and named. No photos, as cards added by
   name. Checked against real Scryfall on a sample deck (BLC commander, M10 Plains by art index
   3 = #232, Fire // Ice, Delver, Bonecrusher, Æther Vial, the MTGO default of Black Lotus to
-  LEA, an Alchemy card and a made-up name reported). On the phone: the picker offers `.dck`
-  files, and Settings' import of a test file made the deck as written (Commander format, the
-  commander, four foil Bolts, Plains #232, sideboard, the two unknown cards logged). Not yet:
-  the deck menu's import and the toast (the phone left mid-test).
+  LEA, an Alchemy card and a made-up name reported). On the phone (a test deck, deleted after;
+  counts as before): the picker offers `.dck` files; Settings' import made the deck as written
+  (Commander format, the commander, four foil Bolts, Plains #232, sideboard), the deck menu's
+  added the same cards to it again. The toast counts before it names (Android cuts it after two
+  lines): "Added 12 cards to …, 1 from other sections left out, 2 not found: …". The user's own
+  `Tayam_The_Living_Toolbox.dck` (names only, no sets) resolves whole off the phone: 100 cards
+  in 7 s, Scryfall's default printings.
 
 ## Next
 
