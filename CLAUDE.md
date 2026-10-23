@@ -201,7 +201,11 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   language keeps the scan's (the user may have set it).
 - Prices show through `Pricing` (`AppContainer.pricing`: the currency from `Settings` and the
   `ExchangeRates`), never a market's column directly: totals, sorting, the toolbar and rows.
-  The detail screen also lists both markets' own prices.
+  The detail screen also lists both markets' own prices. A foil TCGplayer sells as a product of
+  its own (surge, ripple, rainbow foils: "Arcane Signet (0191) (Surge Foil)") has no price on
+  Scryfall, which links the plain product; `TcgplayerFoils` reads it from TCGCSV (TCGplayer's
+  data copied daily; the set's group id from Scryfall's `/sets`) into `priceUsdFoil`, after an
+  add in the background and on refresh.
 - `AppContainer`: hand-wired singletons, no DI framework. The shared OkHttp client sets the
   Scryfall User-Agent for API and image (Coil) requests.
 

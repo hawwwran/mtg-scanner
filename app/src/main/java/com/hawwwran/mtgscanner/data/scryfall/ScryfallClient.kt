@@ -51,6 +51,8 @@ data class ScryfallCard(
     /** Missing on reversible cards, which have them per face only. */
     @SerialName("type_line") val typeLine: String? = null,
     @SerialName("oracle_text") val oracleText: String? = null,
+    /** The TCGplayer product its prices come from; a foil sold as a product of its own isn't it (TcgplayerFoils). */
+    @SerialName("tcgplayer_id") val tcgplayerId: Int? = null,
     /** When this copy came from Scryfall (decoded); a cached copy keeps its original time. */
     @Transient val fetchedAt: Long = System.currentTimeMillis(),
 ) {
@@ -113,6 +115,8 @@ private data class SetEntry(
     val code: String,
     val digital: Boolean = false,
     @SerialName("icon_svg_uri") val iconSvgUri: String? = null,
+    /** The set's group on TCGplayer. */
+    @SerialName("tcgplayer_id") val tcgplayerId: Int? = null,
 )
 
 /** A title's paper printings; [complete] is false when the search was cut off at the page limit. */
@@ -139,9 +143,9 @@ class ScryfallClient(private val http: OkHttpClient) {
     private val printingsCache = ConcurrentHashMap<String, Printings>()
     private val newestCache = ConcurrentHashMap<String, List<ScryfallCard>>()
     @Volatile
-    private var setIcons: Map<String, String>? = null
-    private var setIconsFailedAt = 0L
-    private val setIconsLoad = Mutex()
+    private var sets: Map<String, SetEntry>? = null
+    private var setsFailedAt = 0L
+    private val setsLoad = Mutex()
     private val general = Throttle(GENERAL_INTERVAL_MS)
     private val strict = STRICT_ENDPOINTS.associateWith { Throttle(STRICT_INTERVAL_MS) }
 
@@ -177,31 +181,34 @@ class ScryfallClient(private val http: OkHttpClient) {
      * The set's symbol (SVG, black; tinted by the caller), or null for a set Scryfall doesn't
      * know. All sets' symbols come with one `/sets` request per process (or with [paperSetCodes]).
      */
-    suspend fun setIcon(code: String): String? {
-        setIcons?.let { return it[code] }
-        return setIconsLoad.withLock {
-            setIcons ?: run {
+    suspend fun setIcon(code: String): String? = knownSets()[code]?.iconSvgUri
+
+    /** The set's group on TCGplayer, from the same `/sets` request as [setIcon]; null when Scryfall names none. */
+    suspend fun tcgplayerGroup(code: String): Int? = knownSets()[code]?.tcgplayerId
+
+    private suspend fun knownSets(): Map<String, SetEntry> {
+        sets?.let { return it }
+        return setsLoad.withLock {
+            sets ?: run {
                 // After a failure (offline) not again for a minute: each icon on screen asks.
-                if (System.currentTimeMillis() - setIconsFailedAt < SET_RETRY_MS) throw IOException("Set list unavailable")
+                if (System.currentTimeMillis() - setsFailedAt < SET_RETRY_MS) throw IOException("Set list unavailable")
                 try {
                     // Not cancelled with the icon that asked: the download would be thrown away.
                     withContext(NonCancellable) { allSets() }
                 } catch (e: IOException) {
-                    setIconsFailedAt = System.currentTimeMillis()
+                    setsFailedAt = System.currentTimeMillis()
                     throw e
                 }
-                setIcons!!
+                sets!!
             }
-        }[code]
+        }
     }
 
-    /** Also publishes the symbols, whole: a reader never sees a half-filled map. */
+    /** Also publishes them by code, whole: a reader never sees a half-filled map. */
     private suspend fun allSets(): List<SetEntry> {
         val body = getRequired(url("sets"))
         return withContext(Dispatchers.Default) {
-            json.decodeFromString<SetsResponse>(body).data.also { sets ->
-                setIcons = sets.mapNotNull { set -> set.iconSvgUri?.let { set.code to it } }.toMap()
-            }
+            json.decodeFromString<SetsResponse>(body).data.also { all -> sets = all.associateBy { it.code } }
         }
     }
 

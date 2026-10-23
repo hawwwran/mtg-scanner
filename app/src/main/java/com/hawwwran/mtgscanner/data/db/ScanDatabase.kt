@@ -202,12 +202,19 @@ interface ScanDao {
     @Query("UPDATE scans SET photoPath = :photoPath WHERE id = :id")
     suspend fun setPhoto(id: Long, photoPath: String)
 
-    /** Prices belong to the printing: every scan of it gets them. */
+    /** Prices belong to the printing: every scan of it gets them. [keepUsdFoil] leaves the stored foil price. */
     @Query(
-        "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, priceUsdFoil = :usdFoil, " +
+        "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, " +
+            "priceUsdFoil = CASE WHEN :keepUsdFoil THEN priceUsdFoil ELSE :usdFoil END, " +
             "priceUsdEtched = :usdEtched, pricesAt = :at WHERE scryfallId = :scryfallId",
     )
-    suspend fun setPrices(scryfallId: String, eur: Double?, eurFoil: Double?, usd: Double?, usdFoil: Double?, usdEtched: Double?, at: Long)
+    suspend fun setPrices(
+        scryfallId: String, eur: Double?, eurFoil: Double?, usd: Double?, usdFoil: Double?, keepUsdFoil: Boolean, usdEtched: Double?, at: Long,
+    )
+
+    /** A foil sold apart (TcgplayerFoils), on the scans whose printing Scryfall gave no foil price. */
+    @Query("UPDATE scans SET priceUsdFoil = :price WHERE scryfallId = :scryfallId AND priceUsdFoil IS NULL")
+    suspend fun setSeparateFoilPrice(scryfallId: String, price: Double)
 
     @Query("SELECT DISTINCT scryfallId FROM scans WHERE colorIdentity IS NULL")
     suspend fun scryfallIdsWithoutColorIdentity(): List<String>

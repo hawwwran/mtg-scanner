@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-21
+Last updated: 2026-10-23
 
 ## Done
 
@@ -312,6 +312,17 @@ Last updated: 2026-10-21
   kept. Checked on the phone: Bayou in the user's Tayam deck off (main deck's total down by its
   price, the row marked, "1 not in total" in the decks list), on again, then a double tap (still
   on).
+- Foils TCGplayer sells apart (user, 2026-10-23: the Goblin deck's Arcane Signet, MSC #191, a
+  surge foil, had no price). Scryfall counts surge, ripple and rainbow foils as plain `foil` and
+  links the printing only to TCGplayer's plain product; TCGplayer lists "Arcane Signet (0191)
+  (Surge Foil)" as a product of its own, so Scryfall's foil prices stay empty (both markets).
+  About 1600 printings from 2024 on (MSC, FIC, M3C, TMC precons, Secret Lair). Such a foil now
+  gets TCGplayer's market price from TCGCSV (`TcgplayerFoils`: the set's products and prices,
+  kept until TCGCSV's next daily copy; the one product with the card's number and name ending
+  "Foil)", other than Scryfall's link, with a foil price: 1349 of the 1600 have one, none two),
+  on add in the background and on refresh, where a failed download keeps the stored price. No Cardmarket price: other currencies convert from USD. Checked on
+  the phone: the Signet's refresh gave 3,56 US$ (77,08 Kč), the deck's "+1 without a price"
+  went; counts unchanged.
 
 ## Next
 

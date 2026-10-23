@@ -37,13 +37,15 @@ enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
 /**
  * Updates of scan rows go through here, under [updates]: upgrade and changePrinting write
  * whole rows back. [scope] outlives the screens: it saves the user's finish picks.
- * [freshCards] fetches today's copies of printings by id, a batch at a time.
+ * [freshCards] fetches today's copies of printings by id, a batch at a time; [separateFoils]
+ * the foil prices Scryfall lacks ([TcgplayerFoils.prices]).
  */
 class ScanRepository(
     private val db: ScanDatabase,
     private val photoDir: File,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val freshCards: (Collection<String>) -> Flow<List<ScryfallCard>>,
+    private val separateFoils: suspend (Collection<ScryfallCard>) -> Map<String, Double?> = { emptyMap() },
 ) {
     private val dao = db.scans()
     private val trash = db.trash()
@@ -92,7 +94,7 @@ class ScanRepository(
             withContext(Dispatchers.IO) { file.delete() }
             throw e
         }
-        rememberRules(listOf(found.card))
+        stored(listOf(found.card))
         return id
     }
 
@@ -105,7 +107,7 @@ class ScanRepository(
         val scan = ScanEntity(createdAt = System.currentTimeMillis(), source = ScanSource.SEARCH.name, photoPath = "", ocrText = "")
             .withMatch(Resolution.Found(card, method, nameAgrees = null))
             .copy(deckId = deckId)
-        return insertInto(scan, deckId, board).also { rememberRules(listOf(card)) }
+        return insertInto(scan, deckId, board).also { stored(listOf(card)) }
     }
 
     /**
@@ -137,8 +139,14 @@ class ScanRepository(
                 deck?.id
             }
         }
-        rememberRules(cards.map { it.card }.distinctBy { it.id })
+        stored(cards.map { it.card }.distinctBy { it.id })
         into
+    }
+
+    /** What follows putting Scryfall's [cards] into scans, by an add or a new match. */
+    private suspend fun stored(cards: List<ScryfallCard>) {
+        rememberRules(cards)
+        fillSeparateFoils(cards)
     }
 
     /**
@@ -150,6 +158,25 @@ class ScanRepository(
             db.cardRules().put(cards.map { it.rulesRow() })
         } catch (e: SQLiteException) {
             Log.w(TAG, "Card rules not kept", e)
+        }
+    }
+
+    /**
+     * In the background, best effort: the foil price Scryfall lacks for a printing whose foil
+     * TCGplayer sells apart, onto the scans of [cards] just stored (their rows have Scryfall's
+     * prices, without it).
+     */
+    private fun fillSeparateFoils(cards: List<ScryfallCard>) {
+        if (cards.none(::lacksFoilPrice)) return
+        scope.launch {
+            val prices = separateFoils(cards)
+            try {
+                updates.withLock {
+                    db.withTransaction { prices.forEach { (id, price) -> price?.let { dao.setSeparateFoilPrice(id, it) } } }
+                }
+            } catch (e: SQLiteException) {
+                Log.w(TAG, "Separate foil prices not kept", e)
+            }
         }
     }
 
@@ -189,7 +216,7 @@ class ScanRepository(
             starLines = StarLine.merged(scan.starLines, starLines),
         )
         dao.update(upgraded)
-        rememberRules(listOf(found.card))
+        stored(listOf(found.card))
         UpgradeResult.UPGRADED
     }
 
@@ -223,7 +250,7 @@ class ScanRepository(
                     ?.let { scan.withMatch(Resolution.Found(it.card, Method.MANUAL, null)).copy(method = scan.method, nameAgrees = scan.nameAgrees) }
                     ?: scan
                 dao.update(updated.copy(lang = lang, imageUrl = match?.imageUrl ?: updated.imageUrl, ocrText = scan.ocrText + note))
-                match?.let { rememberRules(listOf(it.card)) }
+                match?.let { stored(listOf(it.card)) }
             }
         }
     }
@@ -241,7 +268,7 @@ class ScanRepository(
             val nameAgrees = if (!otherCard) scan.nameAgrees else if (scan.nameAgrees == true) false else null
             val updated = scan.withMatch(Resolution.Found(card, Method.MANUAL, nameAgrees)).shownIn(printing)
             dao.update(updated.copy(ocrText = scan.ocrText + note))
-            rememberRules(listOf(card))
+            stored(listOf(card))
         }
     }
 
@@ -337,16 +364,20 @@ class ScanRepository(
     /**
      * Today's prices for these printings, on every scan of them, and the cards' rules (legality)
      * as Scryfall gives them today; a batch is kept even if a later one fails (that throws).
-     * Returns how many printings got prices.
+     * A foil TCGplayer sells apart gets its price from there; when that can't be read, the
+     * stored one stays. Returns how many printings got prices.
      */
     suspend fun refreshPrices(scryfallIds: Collection<String>): Int {
         var refreshed = 0
         freshCards(scryfallIds).collect { cards ->
+            // Before the lock: a set's TCGplayer products are a download.
+            val separate = separateFoils(cards)
             updates.withLock {
                 db.withTransaction {
                     cards.forEach { card ->
                         val p = PriceColumns(card)
-                        dao.setPrices(card.id, p.eur, p.eurFoil, p.usd, p.usdFoil, p.usdEtched, card.fetchedAt)
+                        val keepUsdFoil = lacksFoilPrice(card) && card.id !in separate
+                        dao.setPrices(card.id, p.eur, p.eurFoil, p.usd, p.usdFoil ?: separate[card.id], keepUsdFoil, p.usdEtched, card.fetchedAt)
                     }
                 }
             }

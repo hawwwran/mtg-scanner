@@ -15,6 +15,7 @@ import com.hawwwran.mtgscanner.data.ForgeImport
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.ScanRepository
 import com.hawwwran.mtgscanner.data.Settings
+import com.hawwwran.mtgscanner.data.TcgplayerFoils
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
@@ -48,6 +49,11 @@ class AppContainer(app: Application) {
         }
         .build()
 
+    // The shared client's interceptor names it to Scryfall; these services are others.
+    private val otherHttp: OkHttpClient = http.newBuilder().apply { interceptors().clear() }
+        .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", "MtgScanner/0.1").build()) }
+        .build()
+
     val scryfall = ScryfallClient(http)
     val catalog = CardCatalog(scryfall, File(app.filesDir, "catalog"))
     val visual = VisualDatabase(File(app.filesDir, "carddb"), app.assets)
@@ -63,17 +69,12 @@ class AppContainer(app: Application) {
         )
         .build()
     private val photoDir = File(app.filesDir, "scans")
-    val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards)
+    private val tcgplayerFoils = TcgplayerFoils(otherHttp, scryfall::tcgplayerGroup)
+    val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards, tcgplayerFoils::prices)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE), photoDir)
     val cardRules = CardRulesRepository(db, visual.file, visual::awaitInitialized)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
-    val rates = ExchangeRates(
-        // The shared client's interceptor names it to Scryfall; the rates come from elsewhere.
-        http.newBuilder().apply { interceptors().clear() }
-            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", "MtgScanner/0.1").build()) }
-            .build(),
-        File(app.filesDir, "rates.json"),
-    )
+    val rates = ExchangeRates(otherHttp, File(app.filesDir, "rates.json"))
 
     val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans)
     val forgeImport = ForgeImport(app.contentResolver, scryfall, scans)
