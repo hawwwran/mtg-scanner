@@ -8,7 +8,11 @@ Single-module Android app (Kotlin, Jetpack Compose, CameraX, ML Kit text recogni
 Room, OkHttp, Coil 3) that scans Magic: The Gathering cards. Package `com.hawwwran.mtgscanner`
 ("MTG Scanner"): releases, signed with the release key (`docs/signing.md`) and published as
 GitHub releases by `.project-manager/release` (Project Manager runs it); installed apps update
-themselves from them (`update/Updater.kt`: a yellow bar on the decks list). Debug builds are an
+themselves from them (`update/Updater.kt`: a yellow bar on the decks list). The same release
+goes to the F-Droid repo of the hwnhub channel (`~/git/hwnhub`, `publish-apk.sh`); its listing
+texts, icon and per-build notes are in `fastlane/metadata/android/en-US/`. Dex and native
+libraries are packed compressed (`packaging` in `app/build.gradle.kts`), which keeps the APK
+under GitHub's 100 MB file limit for the channel's git push. Debug builds are an
 app of their own, `.debug` ("MTG Scanner dev"), signed with the PC's debug key, that never looks
 for updates. minSdk 31, targetSdk 35, compileSdk 36. arm64-only APK (`abiFilters`), since ML
 Kit's native libs for every ABI triple the size. The repository is public (2026-11-28): nothing
@@ -22,7 +26,8 @@ other collection features only when the user asks.
 the debug app with a full backup: 3783 scans, 32 decks). The debug app was uninstalled after the
 move (the user's wish): a dev install or a device test creates it anew, empty, so they never touch
 the collection; cards a check needs are scanned or imported there. A release reaches
-the release app only through a GitHub release (or `adb install` of a signed build, asked first).
+the release app only through a GitHub release, the hwnhub channel's F-Droid repo (both carry the
+same APK, made by the same release), or `adb install` of a signed build, asked first.
 A schema change gets a hand-written migration, rehearsed on a copy of the phone's DB against the
 exported schema first (3 to 4 was); Room's destructive fallback is off, so a missing migration
 crashes rather than wipes. The release app's DB can't be pulled (not debuggable): rehearse on the

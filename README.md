@@ -26,6 +26,11 @@ The app then looks for new releases by itself and shows a yellow bar on its firs
 one is out: Install downloads it, checks it against the release's checksum and hands it to
 Android's installer, which asks first (once: to allow MTG Scanner to install apps).
 
+Each release is also in the F-Droid repo of the [hwnhub](https://hawwwran.github.io/hwnhub/)
+channel: add that repo to an F-Droid client once, and the client lists the app and updates it.
+It is the same APK, signed with the same key, so either way of updating works on the same
+install.
+
 ## How recognition works
 
 1. ML Kit text recognition (on-device, bundled Latin model) reads every text line in the frame.

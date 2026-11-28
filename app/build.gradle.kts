@@ -98,6 +98,12 @@ android {
                 "/META-INF/DEPENDENCIES",
             )
         }
+        // Compressed inside the APK: stored as they are, the code and OpenCV's and ML Kit's
+        // native libraries made it 123 MB, and the hwnhub channel publishes through a git push,
+        // which GitHub refuses for a file over 100 MB. Compressed it is about half. The cost is
+        // on the phone: Android unpacks them on install, so the app takes more storage there.
+        dex { useLegacyPackaging = true }
+        jniLibs { useLegacyPackaging = true }
     }
 }
 
