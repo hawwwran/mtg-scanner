@@ -19,8 +19,9 @@ Personal project. Decks are being built on the user's request (2026-10-15,
 other collection features only when the user asks.
 
 **The phone holds the user's collection**, in the release app since 2026-11-28 (moved there from
-the debug app with a full backup: 3783 scans, 32 decks); the debug app keeps an older copy and is
-the one dev installs and device tests use, so they never touch the collection. A release reaches
+the debug app with a full backup: 3783 scans, 32 decks). The debug app was uninstalled after the
+move (the user's wish): a dev install or a device test creates it anew, empty, so they never touch
+the collection; cards a check needs are scanned or imported there. A release reaches
 the release app only through a GitHub release (or `adb install` of a signed build, asked first).
 A schema change gets a hand-written migration, rehearsed on a copy of the phone's DB against the
 exported schema first (3 to 4 was); Room's destructive fallback is off, so a missing migration

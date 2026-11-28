@@ -350,7 +350,9 @@ Last updated: 2026-11-28
   public ... detect new version, show yellow bar ... install new version"). Release builds are
   `com.hawwwran.mtgscanner` ("MTG Scanner"), signed with a new release key (`docs/signing.md`; the
   keystore and its passwords stay outside git, the user keeps them in KeePass); debug builds stay
-  `.debug` ("MTG Scanner dev"), a separate app that doesn't look for updates.
+  `.debug` ("MTG Scanner dev"), a separate app that doesn't look for updates (uninstalled from the
+  phone after the move, the user's wish; dev installs create it anew, empty). The user backed the
+  keystore and its passwords up in KeePass.
   `.project-manager/release` (Project Manager's spec 1, action `app`, tag `v{version}`, dry run)
   checks gh, the SDK, the JDK, the key and the image database, bumps the version, runs the unit
   tests, builds and signs the APK, verifies its id, version and certificate, writes `update.json`,
