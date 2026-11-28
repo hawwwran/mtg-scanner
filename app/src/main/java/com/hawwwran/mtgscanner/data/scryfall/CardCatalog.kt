@@ -33,6 +33,11 @@ class CardCatalog(private val scryfall: ScryfallClient, private val dir: File) {
 
     private val _catalog = MutableStateFlow<Catalog?>(null)
     val catalog: StateFlow<Catalog?> = _catalog
+
+    private val _tokenSets = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Codes of the token sets (Scryfall's set type "token"): empty until read. */
+    val tokenSets: StateFlow<Set<String>> = _tokenSets
     private val loading = Mutex()
 
     /** When the loaded lists go stale; 0 = nothing fresh loaded. */
@@ -68,6 +73,9 @@ class CardCatalog(private val scryfall: ScryfallClient, private val dir: File) {
             val sets = load("paper-sets.json", legacy = "sets.json") { scryfall.paperSetCodes() }
             val names = load("card-names.json") { scryfall.cardNames() }
             if (sets == null || names == null) return@withContext _catalog.value
+            // Optional: without it, tokens just aren't sorted into a deck's Tokens part yet.
+            val tokenSets = load(TOKEN_SETS) { scryfall.tokenSetCodes() }
+            tokenSets?.let { _tokenSets.value = it.list.toHashSet() }
             // The online-only names are optional (lookups never return those cards anyway) and
             // take several search pages: on first launch title matching starts without them.
             var onlineOnly = readCache(ONLINE_ONLY)
@@ -79,7 +87,9 @@ class CardCatalog(private val scryfall: ScryfallClient, private val dir: File) {
             // A failing online-only list waits an hour, not keepFresh's quick backoff.
             val onlineOnlyUntil = onlineOnly?.takeUnless { it.stale }?.freshUntil
                 ?: (System.currentTimeMillis() + ONLINE_ONLY_RETRY_MS)
-            freshUntil = minOf(sets.freshUntil, names.freshUntil, onlineOnlyUntil)
+            // A token list not read (offline at the first launch with it) is asked again in an hour, not in 3 days.
+            val tokenSetsUntil = tokenSets?.takeUnless { it.stale }?.freshUntil ?: (System.currentTimeMillis() + ONLINE_ONLY_RETRY_MS)
+            freshUntil = minOf(sets.freshUntil, names.freshUntil, onlineOnlyUntil, tokenSetsUntil)
             _catalog.value
         }
     }
@@ -164,6 +174,7 @@ class CardCatalog(private val scryfall: ScryfallClient, private val dir: File) {
         private const val RETRY_START_MS = 5_000L
         private const val RETRY_MAX_MS = 10 * 60_000L
         private const val ONLINE_ONLY = "online-only-names.json"
+        private const val TOKEN_SETS = "token-sets.json"
         private const val ONLINE_ONLY_RETRY_MS = 60 * 60_000L
         private val LIST = ListSerializer(String.serializer())
     }

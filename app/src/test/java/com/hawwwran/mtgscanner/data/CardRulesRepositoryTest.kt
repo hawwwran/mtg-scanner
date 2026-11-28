@@ -86,4 +86,19 @@ class CardRulesRepositoryTest {
         assertFalse(checks.results.getValue(Format.COMMANDER).isValid)
         assertEquals(101L, checks.asOf)
     }
+
+    @Test
+    fun `tokens are no deck card, whatever their rules say`() {
+        val scans = (1L..60L).map { scan(it, "Card $it") } + scan(61, "Treasure", Board.TOKENS)
+        // A token's rules say it is legal nowhere; its own legality isn't checked, nor its count.
+        val known = scans.associate {
+            val token = it.name == "Treasure"
+            it.name to KnownRules(legalIn(it.name, if (token) Legality.NOT_LEGAL else Legality.LEGAL), if (token) 5 else 100 + it.id)
+        }
+        val modern = checkDeck(scans, known).results.getValue(Format.MODERN)
+        assertTrue(modern.isValid)
+        assertFalse(61L in modern.marks)
+        // Nor does its rules' age date the deck's check.
+        assertEquals(101L, checkDeck(scans, known).asOf)
+    }
 }

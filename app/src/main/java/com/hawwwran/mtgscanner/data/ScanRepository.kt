@@ -9,6 +9,7 @@ import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.PricePoint
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.db.ScanPart
 import com.hawwwran.mtgscanner.data.db.ScanPrices
 import com.hawwwran.mtgscanner.data.db.TrashEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
@@ -41,13 +42,15 @@ enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
  * whole rows back. [scope] outlives the screens: it saves the user's finish picks.
  * [freshCards] fetches today's copies of printings by id, a batch at a time; [separateFoils]
  * the foil prices Scryfall lacks ([TcgplayerFoils.prices]). Every price stored in a scan also
- * goes into the [history].
+ * goes into the [history]. [tokenSets]: the token sets' codes, whose cards go to a deck's Tokens
+ * part ([sortTokens]).
  */
 class ScanRepository(
     private val db: ScanDatabase,
     private val photoDir: File,
     private val scope: CoroutineScope,
     private val history: PriceHistory,
+    private val tokenSets: () -> Set<String>,
     private val freshCards: (Collection<String>) -> Flow<List<ScryfallCard>>,
     private val separateFoils: suspend (Collection<ScryfallCard>) -> Map<String, Double?> = { emptyMap() },
 ) {
@@ -206,6 +209,8 @@ class ScanRepository(
         // copy the client cached on an earlier day, today's TCGplayer price is filed under that day.
         // A write that failed left the new scan as stored, with Scryfall's prices: so the point.
         history.recordQuietly(cards.mapNotNull { card -> PriceColumns(card).let { it.point(card, if (usdFoils == null) it.usdFoil else usdFoils[card.id]) } })
+        // A card matched anew may be a token now, or no longer one.
+        sortTokens()
     }
 
     /**
@@ -372,10 +377,26 @@ class ScanRepository(
      * A deck made a binder or back. A binder has no parts, so its cards all go main (the user
      * was asked); here rather than in [DeckRepository], since it changes scan rows.
      */
-    suspend fun setDeckKind(deckId: Long, kind: DeckKind) = updates.withLock {
-        db.withTransaction {
-            db.decks().setKind(deckId, kind.name)
-            if (kind == DeckKind.BINDER) dao.allToMain(deckId)
+    suspend fun setDeckKind(deckId: Long, kind: DeckKind) {
+        updates.withLock {
+            db.withTransaction {
+                db.decks().setKind(deckId, kind.name)
+                if (kind == DeckKind.BINDER) dao.allToMain(deckId)
+            }
+        }
+        sortTokens()
+    }
+
+    /**
+     * Every card of a token set ([tokenSets]) in a deck goes to its Tokens part, and a card no
+     * longer one (another printing picked) leaves it for the main deck; binders and Unsorted have
+     * no parts. Best effort, after whatever put cards in a deck: adds, moves, imports, restores, and
+     * once the token sets are read at launch.
+     */
+    suspend fun sortTokens() {
+        val tokens = tokenSets().takeIf { it.isNotEmpty() } ?: return
+        quietly(TAG, "Tokens not sorted") {
+            updates.withLock { db.withTransaction { tokenMoves(dao.partsInDecks(), tokens).forEach { (id, board) -> dao.setBoard(id, board.name) } } }
         }
     }
 
@@ -387,7 +408,7 @@ class ScanRepository(
         } catch (e: SQLiteConstraintException) {
             false
         }
-    }
+    }.also { if (it) sortTokens() }
 
     /**
      * Today's prices for these printings, on every scan of them, and the cards' rules (legality)
@@ -555,7 +576,10 @@ class ScanRepository(
      */
     // Its prices stay those it was stored with until its printing's next refresh or add, as an
     // import's do: nothing new is learned by restoring it.
-    private suspend fun afterRestore(scan: ScanEntity) = history.recordQuietly(listOfNotNull(scan.pricePoint()), onlyNew = true)
+    private suspend fun afterRestore(scan: ScanEntity) {
+        history.recordQuietly(listOfNotNull(scan.pricePoint()), onlyNew = true)
+        sortTokens()
+    }
 
     private suspend fun restoreLocked(scan: ScanEntity): Restored = db.withTransaction {
         // The deck looked up first, not a failed insert caught: inside a transaction that failure
@@ -618,6 +642,20 @@ class ImportedCard(val card: ScryfallCard, val exact: Boolean, val count: Int, v
 fun behindNewest(rows: List<ScanPrices>, now: Long): List<ScanPrices> = rows.groupBy { it.scryfallId }.values.flatMap { copies ->
     val newest = copies.filter { it.pricesAt <= now }.maxWithOrNull(compareBy({ it.pricesAt }, { it.id })) ?: return@flatMap emptyList()
     copies.filter { it.pricesAt < newest.pricesAt }.map { newest.copy(id = it.id) }
+}
+
+/**
+ * The cards in decks ([rows]) whose part is wrong for what they are: a card of a token set
+ * ([tokenSets]) outside the Tokens part goes there, any other in it goes to the main deck.
+ */
+fun tokenMoves(rows: List<ScanPart>, tokenSets: Set<String>): List<Pair<Long, Board>> = rows.mapNotNull { row ->
+    val token = row.setCode in tokenSets
+    val inTokens = Board.of(row.board) == Board.TOKENS
+    when {
+        token && !inTokens -> row.id to Board.TOKENS
+        !token && inTokens -> row.id to Board.MAIN
+        else -> null
+    }
 }
 
 /** How long Recently deleted keeps a card. */

@@ -185,7 +185,8 @@ fun backupDecks(decks: List<DeckEntity>): Map<Long, BackupDeck> =
  * heading ("Commander", "Deck", "Sideboard", "Maybeboard"), a blank line between them.
  */
 fun decklist(scans: List<ScanEntity>): String {
-    val parts = scans.groupBy { Board.of(it.board) }
+    // Tokens are no deck card: deck sites and Arena don't take them.
+    val parts = scans.filter { Board.of(it.board) != Board.TOKENS }.groupBy { Board.of(it.board) }
     val lines = { cards: List<ScanEntity> ->
         cards.groupBy { Triple(it.name, it.setCode, it.collectorNumber) }
             .entries
@@ -194,7 +195,7 @@ fun decklist(scans: List<ScanEntity>): String {
                 "${rows.sumOf { it.copies }} ${printing.first} (${printing.second.uppercase()}) ${printing.third}"
             }
     }
-    if (parts.keys.all { it == Board.MAIN }) return lines(scans)
+    if (parts.keys.all { it == Board.MAIN }) return lines(parts[Board.MAIN].orEmpty())
     return Board.entries.mapNotNull { board -> parts[board]?.let { "${board.header}\n${lines(it)}" } }.joinToString("\n\n")
 }
 

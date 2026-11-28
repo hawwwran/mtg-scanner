@@ -366,13 +366,39 @@ Last updated: 2026-11-28
   full backup from the debug app (`MTG scanner backup 2026-11-28-3.zip`, also in
   `temp/phone-backups/`), the signed build installed by adb, the backup imported (the user picked
   the file): the decks and binders lists' totals the same to the haléř as the debug app's, and the
-  price history there. To do: the user asked for a spinner while a backup is read (1.76 GB took a minute
-  with no sign). Review follow-ups (minor, left for later): a check time from a clock that was
+  price history there. Tested the same evening: the script released v0.1.1 from a fresh clone as
+  Project Manager would (tests, signed build, certificate checked, master and tag pushed, the GitHub
+  release with the APK and `update.json`); the phone's release app, started anew, showed the yellow
+  bar, downloaded the 123 MB in about 40 s, asked once to allow installing apps, and Android's
+  installer updated it to 0.1.1 (build 2) with the collection kept. The release and its tag were
+  removed after (the user's word: try a release, then remove it); the "Release v0.1.1" commit
+  stays, so the next release is build 3. A process alive since before a release checks only at its
+  next start (or from Settings). Review follow-ups (minor, left for later): a check time from a clock that was
   ahead delays the automatic checks until the clock passes it; the first Install downloads before
   asking for the right to install apps; a ready APK the system cleared from the cache isn't
   noticed before the installer; `check` verifies the store password only, not `MTG_KEY_ALIAS` /
   `MTG_KEY_PASSWORD`; `docs/signing.md`'s new-key snippet puts the password on the command line
   and doesn't save it; after a key change, old installs keep offering a release Android refuses.
+
+- Tokens part (user, 2026-11-28: "automatically put tokens in new section Tokens in the deck ... star
+  trek commander ... still says it's not legal commander"). A deck's tokens, emblems and helper
+  cards (the Monarch, dungeons) go to a part of their own, by themselves: every card of a Scryfall
+  token set (set type "token", a list the catalog now keeps with the paper sets) in a deck, after
+  adds, moves, imports, restores, and at launch for the cards already there; another printing
+  picked takes a card out of it. The part is no deck card: left out of the legality check, of the
+  deck's card count ("100 cards + 10 tokens", "100 cards · 10 tokens" in the list) and of
+  decklists; its prices count. Its cards show no part toggle. Checked on the phone (dev app):
+  Star Trek - Klingon Fury went from not legal to "Commander ✓", its ten tokens (Klingon Warriors,
+  Tribbles, Treasure, Copy) in Tokens; the decks list counts 40 tokens fewer cards, the same total.
+  Review follow-ups (minor): an added token reaches Tokens only after the add's background pass
+  (seconds; it counts as a card meanwhile); a token's color still adds a pip to the deck's colors
+  and an unpriced token counts in "+N without a price"; making a deck a binder counts tokens as
+  cards leaving its parts; the scanner's count still includes tokens; the catalog downloads
+  Scryfall's set list twice per refresh (paper and token sets).
+- Backup progress (user, same day: "It should show some processing spinner"): writing, reading
+  and importing a full backup shows a spinner with what it does, over whichever screen started it.
+  Follow-ups (minor): a deck's own export shows none; between reading and importing a deck backup
+  it closes and opens again; it can't be dismissed, so a read stuck in a cloud provider waits.
 
 ## Next
 

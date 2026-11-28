@@ -22,8 +22,8 @@ import java.io.File
 
 /**
  * One row of the deck list. [deck] null = Unsorted (scans in no deck). [cards] counts each scan's
- * copies. [price] sums the owned finishes' prices in the chosen currency; [unpriced] cards have
- * none. [colors] is the union of the cards' color identities in WUBRG order; [colorless] when
+ * copies, its [tokens] apart (no deck card). [price] sums the owned finishes' prices in the chosen
+ * currency, the tokens' included; [unpriced] cards have none. [colors] is the union of the cards' color identities in WUBRG order; [colorless] when
  * every card is known colorless.
  */
 data class DeckSummary(
@@ -42,6 +42,8 @@ data class DeckSummary(
     val names: Map<String, Int> = emptyMap(),
     /** Of [cards], those left out of [price] by hand (`ScanEntity.inTotal`). */
     val outOfTotal: Int = 0,
+    /** Copies in the Tokens part, not among [cards]. */
+    val tokens: Int = 0,
 )
 
 /**
@@ -55,9 +57,10 @@ fun summarize(decks: List<DeckEntity>, scans: List<DeckCard>, price: (PricedCopy
 
 private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy) -> Double?): DeckSummary {
     val totals = PriceTotals(scans, price)
+    val tokens = scans.filter { it.board == Board.TOKENS.name }.sumOf { it.copies }
     return DeckSummary(
         deck = deck,
-        cards = totals.cards,
+        cards = totals.cards - tokens,
         price = totals.total,
         unpriced = totals.unpriced,
         colors = wubrg(scans.flatMap { s -> s.colorIdentity.orEmpty().map { it.toString() } }),
@@ -67,6 +70,7 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
         oldestPricesAt = totals.oldestPricesAt,
         names = scans.groupingBy { it.name }.fold(0) { n, scan -> n + scan.copies },
         outOfTotal = totals.outOfTotal,
+        tokens = tokens,
     )
 }
 

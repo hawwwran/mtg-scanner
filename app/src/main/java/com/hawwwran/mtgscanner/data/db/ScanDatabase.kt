@@ -187,6 +187,10 @@ interface ScanDao {
     @Query("UPDATE scans SET board = 'MAIN' WHERE deckId = :deckId")
     suspend fun allToMain(deckId: Long)
 
+    /** The cards in decks (not binders: no parts there) with their set and part. */
+    @Query("SELECT id, setCode, board FROM scans WHERE deckId IN (SELECT id FROM decks WHERE kind = 'DECK')")
+    suspend fun partsInDecks(): List<ScanPart>
+
     @Query("SELECT COALESCE(SUM(copies), 0) FROM scans WHERE deckId = :deckId AND board != 'MAIN'")
     suspend fun countInParts(deckId: Long): Int
 
@@ -241,6 +245,9 @@ interface ScanDao {
     @Query("UPDATE scans SET colorIdentity = :identity WHERE scryfallId = :scryfallId AND colorIdentity IS NULL")
     suspend fun setColorIdentity(scryfallId: String, identity: String)
 }
+
+/** A scan in a deck as its tokens are sorted: its set and part. */
+data class ScanPart(val id: Long, val setCode: String, val board: String)
 
 /** A scan's prices and their printing, as copies of a printing are brought to its newest. */
 data class ScanPrices(

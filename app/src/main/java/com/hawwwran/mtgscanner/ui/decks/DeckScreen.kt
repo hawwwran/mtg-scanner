@@ -123,6 +123,7 @@ fun DeckScreen(
     val pricing by container.pricing.collectAsStateWithLifecycle()
     val scans = remember(loaded, sort, pricing) { sortScans(loaded.orEmpty(), sort, pricing::of) }
     val totals = remember(scans, pricing) { PriceTotals(scans, pricing::of) }
+    val tokens = remember(scans) { scans.filter { it.board == Board.TOKENS.name }.sumOf { it.copies } }
     val cardSearch = rememberListSearch(search)
     val query = cardSearch.query
     // Binders and Unsorted have no format.
@@ -189,7 +190,8 @@ fun DeckScreen(
                             Text(if (deckId == null) "Unsorted" else deck?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (loaded != null) {
                                 Text(
-                                    "${count(totals.cards, "card")} · ${pricing.format(totals.total)}" +
+                                    // Tokens are no deck card: counted apart.
+                                    "${count(totals.cards - tokens, "card")}${if (tokens > 0) " + ${count(tokens, "token")}" else ""} · ${pricing.format(totals.total)}" +
                                         (if (totals.unpriced > 0) " (+${totals.unpriced} without a price)" else "") +
                                         (totals.oldestPricesAt?.let { " · ${formatOldestPrice(it, now)}" } ?: "") +
                                         // Last: the rows say it too, the price age nowhere else here.

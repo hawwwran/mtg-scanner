@@ -110,12 +110,12 @@ fun newest(bundled: BundledRules?, saved: List<CardRulesEntity>): Map<String, Kn
     return known
 }
 
-/** [scans] against every [Format], with the rules [known] for their names. */
+/** [scans] against every [Format], with the rules [known] for their names; the Tokens part is no deck card. */
 fun checkDeck(scans: List<ScanEntity>, known: Map<String, KnownRules>): DeckChecks {
-    val entries = scans.map { DeckEntry(it.id, it.name, Board.of(it.board), it.copies, it.colorIdentity, known[it.name]?.rules, it.rarity) }
+    val entries = scans.filter { Board.of(it.board) != Board.TOKENS }.map { DeckEntry(it.id, it.name, Board.of(it.board), it.copies, it.colorIdentity, known[it.name]?.rules, it.rarity) }
     return DeckChecks(
         Format.entries.associateWith { validate(entries, it) },
-        scans.filter { Board.of(it.board) != Board.MAYBE }.mapNotNull { known[it.name]?.asOf }.minOrNull(),
+        scans.filter { Board.of(it.board) != Board.MAYBE && Board.of(it.board) != Board.TOKENS }.mapNotNull { known[it.name]?.asOf }.minOrNull(),
     )
 }
 

@@ -185,11 +185,13 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                     container.inBackground(context, "Couldn't change the card") { repo.flipInTotal(s.id) }
                 })
             }
-            // Only here can a card be made a commander.
-            if (deck?.hasParts == true) {
+            // Only here can a card be made a commander. A token's part is the deck's Tokens, set by itself.
+            if (deck?.hasParts == true && Board.of(s.board) == Board.TOKENS) {
+                Text("A token: in the deck's Tokens, no deck card", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (deck?.hasParts == true) {
                 BoardToggle(Board.of(s.board), onPick = { board ->
                     container.inBackground(context, "Couldn't move the card") { repo.setBoard(s.id, board) }
-                }, boards = Board.entries)
+                }, boards = Board.choosable)
                 CardLegality(s, deck)
             }
             // Under the controls: it appears once read, and mustn't move them under the finger.

@@ -4,6 +4,7 @@ import com.hawwwran.mtgscanner.data.db.DeckCard
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.db.PricePoint
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.db.ScanPart
 import com.hawwwran.mtgscanner.data.db.ScanPrices
 import com.hawwwran.mtgscanner.data.db.dayOf
 import org.junit.Assert.assertEquals
@@ -227,6 +228,19 @@ class PriceHistoryTest {
         assertEquals(listOf(t0), line.endingOn(t0, 2.0).times.toList())
         assertEquals(listOf(t0), line.endingOn(t0 + 5, null).times.toList())
         assertEquals(listOf(t0 + 5), lookup().line("bolt", Finish.NONFOIL).endingOn(t0 + 5, 2.0).times.toList())
+    }
+
+    @Test
+    fun `cards of a token set go to the Tokens part, others leave it`() {
+        val tokens = setOf("ttrk", "tbfz")
+        val rows = listOf(
+            ScanPart(1, "ttrk", "SIDE"),
+            ScanPart(2, "ttrk", "TOKENS"),
+            ScanPart(3, "trc", "TOKENS"),
+            ScanPart(4, "trc", "MAIN"),
+            ScanPart(5, "tbfz", "MAIN"),
+        )
+        assertEquals(listOf(1L to Board.TOKENS, 3L to Board.MAIN, 5L to Board.TOKENS), tokenMoves(rows, tokens))
     }
 
     private fun card(deck: Long?, id: String, added: Long, eur: Double, copies: Int = 1, inTotal: Boolean = true) = DeckCard(

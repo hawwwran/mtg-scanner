@@ -38,6 +38,20 @@ class Backups(
     private val scanDao = db.scans()
     private val deckDao = db.decks()
 
+    private val _working = MutableStateFlow<String?>(null)
+
+    /** What a backup being written, read or imported does now, while it runs: a big one takes a minute. */
+    val working: StateFlow<String?> = _working
+
+    private suspend fun <T> working(what: String, block: suspend () -> T): T {
+        _working.value = what
+        try {
+            return block()
+        } finally {
+            _working.value = null
+        }
+    }
+
     /** One deck ([deckId] null = Unsorted) with its cards' photos; returns how many cards. */
     suspend fun exportDeck(deckId: Long?, uri: Uri): Int = withContext(Dispatchers.IO) {
         val deck = deckId?.let { deckDao.get(it) ?: throw IOException("The deck is gone") }
@@ -50,7 +64,9 @@ class Backups(
     class Exported(val cards: Int, val withHistory: Boolean)
 
     /** Every deck and card, with the settings and the price history. */
-    suspend fun exportAll(uri: Uri): Exported = withContext(Dispatchers.IO) {
+    suspend fun exportAll(uri: Uri): Exported = working("Writing the backup") { exportAllNow(uri) }
+
+    private suspend fun exportAllNow(uri: Uri): Exported = withContext(Dispatchers.IO) {
         val (all, cards) = db.withTransaction { deckDao.all() to scanDao.all() }
         val sort = decks.sort.value
         val kept = BackupSettings(settings.money.value.code, settings.beep.value, settings.vibrate.value, sort.key.name, sort.ascending)
@@ -109,7 +125,9 @@ class Backups(
     /** The question is answered (the import runs) or dropped ([discard] too); false when it already was (a second tap). */
     fun answered(staged: Staged): Boolean = _awaiting.compareAndSet(staged, null)
 
-    suspend fun read(uri: Uri): Staged = withContext(Dispatchers.IO) {
+    suspend fun read(uri: Uri): Staged = working("Reading the backup") { readNow(uri) }
+
+    private suspend fun readNow(uri: Uri): Staged = withContext(Dispatchers.IO) {
         photoDir.mkdirs()
         // A photo and its crop get one new name: the crop's is the photo's with "-card".
         val newNames = HashMap<String, String>()
@@ -145,7 +163,9 @@ class Backups(
     data class Imported(val decks: List<String>, val cards: Int)
 
     /** Finishes even if the screen that asked is closed meanwhile; a failure keeps nothing of it. */
-    suspend fun import(staged: Staged, target: Target): Imported = withContext(NonCancellable + Dispatchers.IO) {
+    suspend fun import(staged: Staged, target: Target): Imported = working("Importing") { importNow(staged, target) }
+
+    private suspend fun importNow(staged: Staged, target: Target): Imported = withContext(NonCancellable + Dispatchers.IO) {
         val backup = staged.backup
         var imported: Imported? = null
         val prices = ArrayList<PricePoint>()
@@ -220,6 +240,7 @@ class Backups(
             Log.w(TAG, "Price history not added", e)
         }
         pricesFile?.delete()
+        scans.sortTokens()
         // After the history: the sweep deletes what nothing points to, the staged history too.
         if (target == Target.ReplacingAll) scans.sweepOrphanFiles()
         imported!!

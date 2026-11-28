@@ -164,6 +164,11 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   (`DeckValidator`, milliseconds): the format chip and picker, row marks, "⚠ N" (Problems only),
   and `decks.formatProblems` for the decks list (`FORMAT_UNKNOWN`: nothing found, cards not
   checked). Maybe cards get marks but never make a deck invalid.
+- Tokens (`Board.TOKENS`): every card of a Scryfall token set (`CardCatalog.tokenSets`, set type
+  "token": tokens, emblems, the Monarch) in a deck goes to this part by itself
+  (`ScanRepository.sortTokens`: after adds, moves, imports, restores, and when the token sets are
+  read at launch); no deck card: out of the legality check, the card counts ("N tokens") and the
+  decklist, its prices in the totals. Never offered by hand.
 - Deck parts (`Board`: commander, main, side, maybe): a scan's `board`; the scanner adds to the
   target deck's part (`DeckRepository.destination()`, taken when a card is accepted; never
   commander, which only the detail screen sets, for any number of cards; moved to another deck

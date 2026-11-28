@@ -34,6 +34,15 @@ class DeckSummaryTest {
     )
 
     @Test
+    fun `tokens are counted apart, their prices in the total`() {
+        val treasure = scan(1, "", eur = 0.5, board = "TOKENS", copies = 2)
+        val s = summarize(listOf(elves), listOf(scan(1, "G", eur = 1.0), treasure)).last()
+        assertEquals(1, s.cards)
+        assertEquals(2, s.tokens)
+        assertEquals(2.0, s.price, 1e-9)
+    }
+
+    @Test
     fun `colors are the union of identities in WUBRG order`() {
         val summary = summarize(listOf(elves), listOf(scan(1, "G"), scan(1, "WG"), scan(1, "BG"), scan(1, "")))
         assertEquals("WBG", summary.last().colors)

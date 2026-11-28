@@ -70,6 +70,14 @@ class BackupFileTest {
     }
 
     @Test
+    fun `tokens stay out of the decklist`() {
+        val forest = scan.copy(copies = 1, board = "MAIN")
+        val treasure = forest.copy(name = "Treasure", setCode = "ttrk", collectorNumber = "26", board = "TOKENS")
+        assertEquals("1 Forest (HOU) 189", decklist(listOf(forest, treasure)))
+        assertEquals("Deck\n1 Forest (HOU) 189\n\nSideboard\n1 Forest (HOU) 189", decklist(listOf(forest, forest.copy(board = "SIDE"), treasure)))
+    }
+
+    @Test
     fun `commanders come first, under their own heading`() {
         val forest = scan.copy(copies = 1)
         val atraxa = forest.copy(name = "Atraxa, Praetors' Voice", setCode = "c16", collectorNumber = "28", board = "COMMANDER")

@@ -22,6 +22,7 @@ import com.hawwwran.mtgscanner.ui.photo.DeckCoverScreen
 import com.hawwwran.mtgscanner.ui.photo.RetakePhotoScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.scan.ScanScreen
+import com.hawwwran.mtgscanner.ui.settings.BackupProgress
 import com.hawwwran.mtgscanner.ui.settings.SettingsScreen
 import com.hawwwran.mtgscanner.ui.settings.TrashScreen
 import com.hawwwran.mtgscanner.ui.theme.MtgScannerTheme
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
                 AppNavigation()
                 // Over whichever screen is shown: a deck's menu and Settings both ask it.
                 ForgeImportDialog()
+                BackupProgress()
             }
         }
     }

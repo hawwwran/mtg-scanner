@@ -14,6 +14,13 @@ enum class Board(val label: String, val title: String, val header: String) {
     MAIN("Main", "Main deck", "Deck"),
     SIDE("Side", "Sideboard", "Sideboard"),
     MAYBE("Maybe", "Maybe", "Maybeboard"),
+
+    /**
+     * A deck's tokens, emblems and helper cards (the Monarch, a dungeon): every card of Scryfall's
+     * token sets goes here by itself (`ScanRepository.sortTokens`), and only those. No deck card:
+     * left out of the legality check, the card count and the decklist.
+     */
+    TOKENS("Tokens", "Tokens", "Tokens"),
     ;
 
     companion object {
@@ -21,6 +28,9 @@ enum class Board(val label: String, val title: String, val header: String) {
 
         /** The parts the scanner and add by name put cards into. */
         val addable = listOf(MAIN, SIDE, MAYBE)
+
+        /** The parts a card can be moved to by hand (its screen); tokens are sorted by themselves. */
+        val choosable = listOf(COMMANDER, MAIN, SIDE, MAYBE)
     }
 }
 

@@ -73,7 +73,7 @@ class AppContainer(app: Application) {
     private val photoDir = File(app.filesDir, "scans")
     private val tcgplayerFoils = TcgplayerFoils(otherHttp, scryfall::tcgplayerGroup)
     val priceHistory = PriceHistory(db)
-    val scans = ScanRepository(db, photoDir, appScope, priceHistory, scryfall::freshCards, tcgplayerFoils::prices)
+    val scans = ScanRepository(db, photoDir, appScope, priceHistory, { catalog.tokenSets.value }, scryfall::freshCards, tcgplayerFoils::prices)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE), photoDir)
     val cardRules = CardRulesRepository(db, visual.file, visual::awaitInitialized)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -100,6 +100,8 @@ class AppContainer(app: Application) {
         appScope.launch { catalog.keepFresh() }
         appScope.launch { rates.keepFresh() }
         appScope.launch { updater.checkIfDue() }
+        // Tokens already in decks go to their Tokens part once the token sets are known.
+        appScope.launch { catalog.tokenSets.collect { scans.sortTokens() } }
         appScope.launch { scans.backfillColorIdentity() }
         appScope.launch { decks.validateTarget() }
         appScope.launch {

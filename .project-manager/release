@@ -125,7 +125,7 @@ check_github() {
     # The apps read the release without logging in: only a public repository's is there for them.
     if [ "$(gh api "repos/$REPO" --jq .visibility 2>/dev/null)" != public ]; then
         echo "::fail $REPO is not public: the installed apps could not read its releases"
-        echo "::hint gh repo edit $REPO --visibility public --accept-visibility-change-consequences"
+        echo "::hint gh repo edit $REPO --visibility public (newer gh also wants --accept-visibility-change-consequences)"
         return 1
     fi
     echo "::ok $REPO is public"

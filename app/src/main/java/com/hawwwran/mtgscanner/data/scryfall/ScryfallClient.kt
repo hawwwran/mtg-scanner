@@ -114,6 +114,8 @@ private data class SetsResponse(val data: List<SetEntry>)
 private data class SetEntry(
     val code: String,
     val digital: Boolean = false,
+    /** "token" for the sets of tokens, emblems and helper cards. */
+    @SerialName("set_type") val setType: String? = null,
     @SerialName("icon_svg_uri") val iconSvgUri: String? = null,
     /** The set's group on TCGplayer. */
     @SerialName("tcgplayer_id") val tcgplayerId: Int? = null,
@@ -314,6 +316,10 @@ class ScryfallClient(private val http: OkHttpClient) {
         if (end != SearchEnd.COMPLETE) throw IOException("Online-only card list incomplete ($end)")
         return cards.map { it.name }
     }
+
+    /** Codes of the paper sets of tokens, emblems and helper cards (the Monarch, dungeons). */
+    suspend fun tokenSetCodes(): List<String> =
+        allSets().filter { it.setType == "token" && !it.digital }.map { it.code }
 
     /** Set codes of paper sets; online-only sets (Vintage Masters, Alchemy) are left out. */
     suspend fun paperSetCodes(): List<String> =

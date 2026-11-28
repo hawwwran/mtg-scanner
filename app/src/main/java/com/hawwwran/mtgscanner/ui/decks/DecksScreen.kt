@@ -237,7 +237,8 @@ fun DecksScreen(
     renaming?.deck?.let { deck -> RenameDeckDialog(deck, onClose = { renaming = null }) }
     deleting?.let { summary ->
         val deck = summary.deck ?: return@let
-        DeleteDeckDialog(deck, summary.cards, onClose = { deleting = null })
+        // Its tokens go with it too: counted in what the dialog says is deleted.
+        DeleteDeckDialog(deck, summary.cards + summary.tokens, onClose = { deleting = null })
     }
     changingKind?.let { summary ->
         val deck = summary.deck ?: return@let
@@ -352,6 +353,7 @@ private fun DeckRow(
                         count(summary.cards, "card"),
                         "${summary.side} side".takeIf { summary.side > 0 },
                         "${summary.maybe} maybe".takeIf { summary.maybe > 0 },
+                        count(summary.tokens, "token").takeIf { summary.tokens > 0 },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                 )
