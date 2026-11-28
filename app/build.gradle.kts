@@ -22,13 +22,38 @@ android {
         // Directory holding manifest.json + carddb.sqlite.gz from tools/carddb (static hosting).
         // Empty: no automatic image-database updates.
         buildConfigField("String", "CARDDB_URL", "\"\"")
+        // The latest release's update.json (update/Updater.kt); empty: no update checks.
+        buildConfigField("String", "UPDATE_URL", "\"\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            // The release key stays out of git (docs/signing.md); its passwords come from
+            // ~/.gradle/gradle.properties. The release script builds in a fresh clone, which has no
+            // keystore, and points at the checkout's with -PMTG_KEYSTORE_FILE.
+            val keystore = (project.findProperty("MTG_KEYSTORE_FILE") as? String)?.let { file(it) }
+                ?: rootProject.file("keystore.jks")
+            if (keystore.exists()) {
+                storeFile = keystore
+                storePassword = (project.findProperty("MTG_KEYSTORE_PASSWORD") as? String) ?: ""
+                keyAlias = (project.findProperty("MTG_KEY_ALIAS") as? String) ?: "mtg-scanner"
+                keyPassword = (project.findProperty("MTG_KEY_PASSWORD") as? String) ?: ""
+            }
+        }
     }
 
     buildTypes {
+        // Another app next to the released one, signed with the computer's debug key: it can't
+        // update the released app nor be updated by a release, so it doesn't look for them.
         debug {
             applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "MTG Scanner dev")
         }
         release {
+            resValue("string", "app_name", "MTG Scanner")
+            buildConfigField("String", "UPDATE_URL", "\"https://github.com/hawwwran/mtg-scanner/releases/latest/download/update.json\"")
+            // Without the keystore (another computer) the APK comes out unsigned.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -51,6 +76,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     // The on-device recognition test reads the real photos straight from testdata/

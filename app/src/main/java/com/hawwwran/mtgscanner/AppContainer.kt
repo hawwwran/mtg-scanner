@@ -22,6 +22,7 @@ import com.hawwwran.mtgscanner.data.scryfall.CardCatalog
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallClient
 import com.hawwwran.mtgscanner.recognition.CardRecognizer
 import com.hawwwran.mtgscanner.recognition.LikelyCards
+import com.hawwwran.mtgscanner.update.Updater
 import com.hawwwran.mtgscanner.vision.CardCrops
 import com.hawwwran.mtgscanner.vision.CardDbUpdater
 import com.hawwwran.mtgscanner.vision.VisualDatabase
@@ -79,6 +80,7 @@ class AppContainer(app: Application) {
     val rates = ExchangeRates(otherHttp, File(app.filesDir, "rates.json"))
 
     val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans, priceHistory)
+    val updater = Updater(otherHttp, app.getSharedPreferences("update", Context.MODE_PRIVATE), app.cacheDir, BuildConfig.UPDATE_URL, BuildConfig.VERSION_CODE, appScope)
     val forgeImport = ForgeImport(app.contentResolver, scryfall, scans)
 
     /** How every price shows: the chosen currency, converted with the latest rates. */
@@ -97,6 +99,7 @@ class AppContainer(app: Application) {
         }
         appScope.launch { catalog.keepFresh() }
         appScope.launch { rates.keepFresh() }
+        appScope.launch { updater.checkIfDue() }
         appScope.launch { scans.backfillColorIdentity() }
         appScope.launch { decks.validateTarget() }
         appScope.launch {

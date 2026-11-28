@@ -79,6 +79,7 @@ import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import com.hawwwran.mtgscanner.ui.rememberNow
+import com.hawwwran.mtgscanner.ui.update.UpdateBar
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -157,6 +158,7 @@ fun DecksScreen(
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                     },
                 )
+                UpdateBar()
                 // Unsorted and a deck or binder: something to look for; at least two: something to order.
                 val rowCount = summaries?.size ?: 0
                 if (rowCount > 1 || search.open) {

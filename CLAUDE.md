@@ -6,18 +6,27 @@ Guidance for Claude Code sessions in this repository.
 
 Single-module Android app (Kotlin, Jetpack Compose, CameraX, ML Kit text recognition, OpenCV 5,
 Room, OkHttp, Coil 3) that scans Magic: The Gathering cards. Package `com.hawwwran.mtgscanner`
-(debug installs as `.debug`). minSdk 31, targetSdk 35, compileSdk 36. arm64-only APK
-(`abiFilters`), since ML Kit's native libs for every ABI triple the size.
+("MTG Scanner"): releases, signed with the release key (`docs/signing.md`) and published as
+GitHub releases by `.project-manager/release` (Project Manager runs it); installed apps update
+themselves from them (`update/Updater.kt`: a yellow bar on the decks list). Debug builds are an
+app of their own, `.debug` ("MTG Scanner dev"), signed with the PC's debug key, that never looks
+for updates. minSdk 31, targetSdk 35, compileSdk 36. arm64-only APK (`abiFilters`), since ML
+Kit's native libs for every ABI triple the size. The repository is public (2026-11-28): nothing
+private goes in (device serials, hosting logins, the user's collection's value).
 
 Personal project. Decks are being built on the user's request (2026-10-15,
 `docs/plans/decks-and-scan-toolbar.md`), binders too (2026-10-18, `docs/plans/binders.md`);
 other collection features only when the user asks.
 
-**The phone holds the user's collection** (since 2026-10-16: 700+ scans in 7 decks). A schema
-change gets a hand-written migration, rehearsed on a copy of the phone's DB against the exported
-schema first (3 to 4 was); Room's destructive fallback is off, so a missing migration crashes
-rather than wipes. Nothing there is wiped without asking. The vivo is the user's real phone:
-nothing outside the app gets touched.
+**The phone holds the user's collection**, in the release app since 2026-11-28 (moved there from
+the debug app with a full backup: 3783 scans, 32 decks); the debug app keeps an older copy and is
+the one dev installs and device tests use, so they never touch the collection. A release reaches
+the release app only through a GitHub release (or `adb install` of a signed build, asked first).
+A schema change gets a hand-written migration, rehearsed on a copy of the phone's DB against the
+exported schema first (3 to 4 was); Room's destructive fallback is off, so a missing migration
+crashes rather than wipes. The release app's DB can't be pulled (not debuggable): rehearse on the
+debug app's, or on a backup's data. Nothing there is wiped without asking. The vivo is the user's
+real phone: nothing outside the app gets touched.
 
 **`docs/STATUS.md` tracks what is done, in progress and planned: read it first, and keep it
 current** (the user asked for it). Designs for bigger work go in `docs/plans/`.
@@ -216,6 +225,13 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   before it), at each local day's end (`dayEnds`), and now at its row's own price, so a line ends
   on the totals. `LineChart` is the Canvas chart. Full backups carry the history as an entry of
   their own (`prices.json`, `BackupPrices`). Which price column a finish reads is `Finish.eurColumn` / `usdColumn`.
+- Updates (`update/Updater.kt`, `ui/update/UpdateBar.kt`): release builds read the latest GitHub
+  release's `update.json` (version, APK address, size, SHA-256; `.project-manager/release` writes
+  it) at launch, at most every 6 h, and Settings' "Check for updates"; a newer one shows a yellow
+  bar on the decks list. Install downloads the APK into the cache (resuming a download the
+  background freezer cut short), checks it, and hands it to Android's installer through a
+  FileProvider (`res/xml/update_paths.xml`) once the decks list is shown; without the right to
+  install apps it opens that setting instead. `BuildConfig.UPDATE_URL` is empty in debug builds.
 - `AppContainer`: hand-wired singletons, no DI framework. The shared OkHttp client sets the
   Scryfall User-Agent for API and image (Coil) requests.
 

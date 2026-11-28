@@ -9,17 +9,17 @@ Last updated: 2026-11-28
 
 - Continuous OCR scanning (CameraX + ML Kit): bottom collector line (set + number, exact
   printing), title fuzzy match, voting across frames, repeat guard, scan list with photos and
-  Scryfall images, prices. Gallery photo import. (`ae6a53a`)
+  Scryfall images, prices. Gallery photo import. (`c22b968`)
 - Old frames without a set line: printing from artist credit + copyright year, pooled across
   frames.
-- Image matching (`05c9a2d`): perceptual hashes (art pHash + full-card dHash) of all 112,780
+- Image matching (`b4d89e4`): perceptual hashes (art pHash + full-card dHash) of all 112,780
   paper card faces, bundled in the APK (~16 MB) and copied out on first launch. Used to pick
   the printing of a title-only read (`TITLE_AND_IMAGE`) and to identify a card with no
   readable text (`IMAGE`). Same-scan reprints tie and fall back to small print / regular
   over promo / oldest.
 - Device tests on the full database (2026-10-15): photo recognition all pass, image-only
   13/19 right card and none wrong.
-- Collector number by the copyright (`4ab09dd`): retro and 2003-2014 frames print it after
+- Collector number by the copyright (`ce6adb7`): retro and 2003-2014 frames print it after
   the copyright; a number only one printing carries decides (`TITLE_AND_NUMBER`) unless the
   artist/year read contradicts it, and a picture never overrules it. Online-only (MTGO/Arena)
   cards and printings are never an answer.
@@ -30,14 +30,14 @@ Last updated: 2026-11-28
   text. Device: VisualMatchTest 17/21 right and 0 wrong (misses: 3 partial cards, 1
   sleeve-skewed crop that its title read covers), PhotoRecognitionTest all pass, including the
   live squirrel frames (one recognised by picture alone with no title read).
-- Two cards in frame (`9aeee0f`): when the frame reads two card names, or title and bottom line
+- Two cards in frame (`9919444`): when the frame reads two card names, or title and bottom line
   disagree, only the text inside the card the picture shows (the one under the middle of the
   frame) is resolved. Lotus photo with "Well Done" behind it gives Black Lotus, flagged.
   Live-tested: Lotus in a magnetic case, split (Room) card `dsk/342`, foil Saga `dsk/75`.
-- Printing switcher + emblems/tokens (`6748382`): "Change printing" on the detail screen (same-scan
+- Printing switcher + emblems/tokens (`396be9d`): "Change printing" on the detail screen (same-scan
   printings like Alpha/Beta); "E"/"T" bottom lines resolve in Scryfall's token set, an
   "Emblem" type line looks up "<planeswalker> Emblem".
-- Foil (user: "do 1 + 3", `d8ac43e`): a scan is foil when its bottom line shows the star between
+- Foil (user: "do 1 + 3", `d63d867`): a scan is foil when its bottom line shows the star between
   set and language ("DSK ★ EN", 2015-on frames) in any frame of the card, read together with
   its number (a set alone could be a neighbouring card's), or the printing exists only in foil
   (etched-only printings are etched); the detail screen has a finish picker (non-foil / foil /
@@ -45,7 +45,7 @@ Last updated: 2026-11-28
   corrected printing re-decides. Prices everywhere (list, total, detail, scanner banner) follow
   the owned finish. Scan DB version 2 (the phone's development DB was wiped for it). Visual
   foil detection deliberately left out (lighting makes it unreliable).
-- Decks and the post-scan toolbar (`caa361c`, `cffc6eb`, `3b1f09d`;
+- Decks and the post-scan toolbar (`d44261d`, `b8c3b62`, `3efcd1b`;
   `docs/plans/decks-and-scan-toolbar.md`): decks with colors, combined price and price ages,
   refresh, scanning into a deck, the toolbar (scan vs original slider, edition sheet, finish
   chip, delete with Undo). Scryfall's per-endpoint rate limits.
@@ -54,7 +54,7 @@ Last updated: 2026-11-28
   on the test frames 16 printings now come off the card itself and two foils' stars with them,
   none worse. Open: retro frames (number on the right), and the foil star of some frames (Rocco,
   SNC) that OCR doesn't read even zoomed (idea: judge the separator's shape in the image).
-- Title + set without the number (`d8ac43e`): the picture chooses among the set's printings of the
+- Title + set without the number (`d63d867`): the picture chooses among the set's printings of the
   title (showcase, borderless; Elrond `ltr/307` was Scryfall's default `ltr/49`); also when the
   number read named another card and the title won.
 
@@ -345,6 +345,34 @@ Last updated: 2026-11-28
   Refresh price (a second point; the collection's Decks and Binders and the deck's value each up by
   the same amount, one copy in a deck and one in a binder). Not tried on the phone: a backup's export and import (unit-tested), a
   restore from the bin.
+
+- Releases and updates (user, 2026-11-28: "release script for project-manager ... make the project
+  public ... detect new version, show yellow bar ... install new version"). Release builds are
+  `com.hawwwran.mtgscanner` ("MTG Scanner"), signed with a new release key (`docs/signing.md`; the
+  keystore and its passwords stay outside git, the user keeps them in KeePass); debug builds stay
+  `.debug` ("MTG Scanner dev"), a separate app that doesn't look for updates.
+  `.project-manager/release` (Project Manager's spec 1, action `app`, tag `v{version}`, dry run)
+  checks gh, the SDK, the JDK, the key and the image database, bumps the version, runs the unit
+  tests, builds and signs the APK, verifies its id, version and certificate, writes `update.json`,
+  then pushes and makes the GitHub release with both. The app reads the latest release's
+  `update.json` at launch (at most every 6 h) and from Settings' "Check for updates"; a newer
+  version shows a yellow bar on the decks list: Install downloads it (a download cut short by the
+  app frozen in the background goes on from there next time), checks its SHA-256 and opens
+  Android's installer once the screen is shown (the first time Android asks to allow installing
+  apps); the cross hides it until the next.
+  Before going public the history was cleaned of the phone's serial and the hosting's FTP login
+  (filter-branch over all 45 commits; nothing else private found, no secrets ever committed); the
+  hashes STATUS mentions were mapped to the new ones. The collection moved to the release app: a
+  full backup from the debug app (`MTG scanner backup 2026-11-28-3.zip`, also in
+  `temp/phone-backups/`), the signed build installed by adb, the backup imported (the user picked
+  the file): the decks and binders lists' totals the same to the haléř as the debug app's, and the
+  price history there. To do: the user asked for a spinner while a backup is read (1.76 GB took a minute
+  with no sign). Review follow-ups (minor, left for later): a check time from a clock that was
+  ahead delays the automatic checks until the clock passes it; the first Install downloads before
+  asking for the right to install apps; a ready APK the system cleared from the cache isn't
+  noticed before the installer; `check` verifies the store password only, not `MTG_KEY_ALIAS` /
+  `MTG_KEY_PASSWORD`; `docs/signing.md`'s new-key snippet puts the password on the command line
+  and doesn't save it; after a key change, old installs keep offering a release Android refuses.
 
 ## Next
 

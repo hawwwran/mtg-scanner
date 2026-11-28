@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# Release script for Project Manager: ~/git/project-manager/docs/project-folder.md (spec 1).
+#
+# One action, app: bumps the version, builds and signs the APK on this computer, and publishes
+# it as a GitHub release with update.json, which the installed apps read to offer it
+# (app/src/main/java/com/hawwwran/mtgscanner/update/Updater.kt). Nothing is signed in CI: the
+# key stays on this computer (docs/signing.md), and an APK without the release certificate is
+# refused before anything is pushed, as every phone would refuse it as an update.
+set -euo pipefail
+
+REPO="hawwwran/mtg-scanner"
+APP_ID="com.hawwwran.mtgscanner"
+APP_NAME="MTG Scanner"
+KEY_ALIAS="mtg-scanner"
+# SHA-256 of the signing certificate, as apksigner prints it (docs/signing.md). Not a secret.
+CERT_SHA256="be3b7f2a3bec9d4a21a0c39f96578b47ccd59fe4b25c059d61b4d7f0380d30b5"
+VERSION_FILE="app/build.gradle.kts"
+# The image database tools/carddb/build_db.py makes; gitignored, so the clone has none.
+CARDDB="tools/carddb/out/app-assets"
+# No file watching: the clone is built once and thrown away. Lean: the computer is in use while
+# it builds (no parallel work, two workers, Kotlin compiled in Gradle's own process, no daemon
+# left behind).
+GRADLE=(./gradlew --console=plain --no-watch-fs --no-daemon --no-parallel --max-workers=2
+    -Pkotlin.compiler.execution.strategy=in-process)
+
+describe() {
+    cat <<'JSON'
+{
+  "spec": 1,
+  "actions": [
+    {"id": "app", "label": "Android app",
+     "summary": "Bumps the version, builds and signs the APK on this computer and attaches it to a GitHub release, where the installed apps find it.",
+     "kind": "release",
+     "tag": "v{version}",
+     "notes": true,
+     "dry_run": true,
+     "notes_context": "MTG Scanner is an Android app that recognises Magic: The Gathering cards from the camera and keeps a collection in decks and binders, with Cardmarket and TCGplayer prices and their history. The notes are shown on the GitHub release the app updates itself from."}
+  ]
+}
+JSON
+}
+
+project_dir() {
+    echo "${PM_PROJECT_DIR:-$PWD}"
+}
+
+# The JDK gradle.properties pins the build to.
+jdk_dir() {
+    sed -n 's/^org\.gradle\.java\.home=//p' "$(project_dir)/gradle.properties"
+}
+
+sdk_dir() {
+    local dir
+    for dir in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" \
+        "$(sed -n 's/^sdk\.dir=//p' "$(project_dir)/local.properties" 2>/dev/null)" "$HOME/Android/Sdk"; do
+        if [ -n "$dir" ] && [ -d "$dir/build-tools" ]; then
+            echo "$dir"
+            return
+        fi
+    done
+}
+
+# The newest build-tools copy of apksigner or aapt2.
+sdk_tool() {
+    find "$(sdk_dir)/build-tools" -maxdepth 2 -name "$1" 2>/dev/null | sort -V | tail -n 1
+}
+
+# apksigner takes `java` from the PATH; it gets the build's JDK.
+apk_certificate() {
+    PATH="$(jdk_dir)/bin:$PATH" "$(sdk_tool apksigner)" verify --print-certs "$1" \
+        | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+}
+
+# A field of the APK's package line. The space keeps "name" from matching
+# compileSdkVersionCodename.
+apk_field() {
+    "$(sdk_tool aapt2)" dump badging "$1" | sed -n "1s/.* $2='\([^']*\)'.*/\1/p"
+}
+
+file_version() {
+    sed -n -E 's/^ *versionName = "([^"]+)".*/\1/p' "$1/$VERSION_FILE"
+}
+
+# Stops unless the APK is the app, at the version being released, signed with the release key.
+verify_apk() {
+    local apk=$1 certificate name version
+    if ! certificate=$(apk_certificate "$apk"); then
+        echo "::fail apksigner does not accept the APK's signature"
+        exit 1
+    fi
+    name=$(apk_field "$apk" name)
+    version=$(apk_field "$apk" versionName)
+    echo "APK: $name $version (build $(apk_field "$apk" versionCode)), certificate $certificate"
+    if [ "$name" != "$APP_ID" ]; then
+        echo "::fail The APK is $name, not $APP_ID"
+        exit 1
+    fi
+    if [ "$version" != "$PM_VERSION" ]; then
+        echo "::fail The APK says version $version, not $PM_VERSION"
+        exit 1
+    fi
+    if [ "$certificate" != "$CERT_SHA256" ]; then
+        echo "::fail The APK is not signed with the release key (docs/signing.md); no installed app could update to it"
+        exit 1
+    fi
+}
+
+check_github() {
+    if ! command -v gh >/dev/null 2>&1; then
+        echo "::fail gh is not installed"
+        echo "::hint sudo apt install gh"
+        return 1
+    fi
+    if ! gh auth status >/dev/null 2>&1; then
+        echo "::fail Not logged in to GitHub"
+        echo "::hint gh auth login"
+        return 1
+    fi
+    echo "::ok Logged in to GitHub as $(gh api user --jq .login 2>/dev/null)"
+    if [ "$(gh api "repos/$REPO" --jq .permissions.push 2>/dev/null)" != true ]; then
+        echo "::fail No push access to $REPO"
+        return 1
+    fi
+    echo "::ok Can push to $REPO"
+    # The apps read the release without logging in: only a public repository's is there for them.
+    if [ "$(gh api "repos/$REPO" --jq .visibility 2>/dev/null)" != public ]; then
+        echo "::fail $REPO is not public: the installed apps could not read its releases"
+        echo "::hint gh repo edit $REPO --visibility public --accept-visibility-change-consequences"
+        return 1
+    fi
+    echo "::ok $REPO is public"
+}
+
+check_sdk() {
+    if [ -z "$(sdk_tool apksigner)" ] || [ -z "$(sdk_tool aapt2)" ]; then
+        echo "::fail No Android SDK with build-tools found"
+        echo "::hint Set ANDROID_HOME, or sdk.dir in local.properties"
+        return 1
+    fi
+    echo "::ok Android SDK at $(sdk_dir)"
+}
+
+check_jdk() {
+    if [ ! -x "$(jdk_dir)/bin/java" ]; then
+        echo "::fail No JDK at $(jdk_dir) (org.gradle.java.home in gradle.properties)"
+        echo "::hint sudo apt install openjdk-21-jdk"
+        return 1
+    fi
+    echo "::ok JDK at $(jdk_dir)"
+}
+
+check_key() {
+    local keystore password fingerprint
+    keystore="$(project_dir)/keystore.jks"
+    # Gradle takes "KEY=value", "KEY = value" and "KEY: value".
+    password=$(sed -n -E 's/^MTG_KEYSTORE_PASSWORD[[:space:]]*[=:][[:space:]]*//p' "$HOME/.gradle/gradle.properties" 2>/dev/null)
+    if [ ! -f "$keystore" ]; then
+        echo "::fail No keystore.jks in $(project_dir)"
+        echo "::hint Restore it from the backup: docs/signing.md"
+        return 1
+    fi
+    if [ -z "$password" ]; then
+        echo "::fail MTG_KEYSTORE_PASSWORD is missing from ~/.gradle/gradle.properties"
+        echo "::hint Restore the three MTG_ lines from the backup: docs/signing.md"
+        return 1
+    fi
+    fingerprint=$(MTG_PASSWORD="$password" "$(jdk_dir)/bin/keytool" -list -keystore "$keystore" -alias "$KEY_ALIAS" \
+        -storepass:env MTG_PASSWORD 2>/dev/null | sed -n 's/.*(SHA-256): //p' | tr -d ':' | tr 'A-F' 'a-f')
+    if [ "$fingerprint" != "$CERT_SHA256" ]; then
+        echo "::fail keystore.jks does not open with MTG_KEYSTORE_PASSWORD, or holds another key than the release key"
+        echo "::hint Compare with docs/signing.md"
+        return 1
+    fi
+    echo "::ok keystore.jks holds the release key"
+}
+
+check_carddb() {
+    local db
+    db="$(project_dir)/$CARDDB/carddb"
+    if [ ! -f "$db/carddb.sqlite" ] || [ ! -f "$db/manifest.json" ]; then
+        echo "::fail No image database in $CARDDB: the app would identify no card by its picture"
+        echo "::hint tools/carddb/README.md: python tools/carddb/build_db.py"
+        return 1
+    fi
+    echo "::ok Image database built $(sed -n 's/.*"built_at": *"\([^"]*\)".*/\1/p' "$db/manifest.json")"
+}
+
+check_app() {
+    local ready=0
+    check_github || ready=1
+    check_sdk || ready=1
+    if check_jdk; then
+        check_key || ready=1
+    else
+        ready=1
+    fi
+    check_carddb || ready=1
+    echo "::current $(file_version "$(project_dir)")"
+    return "$ready"
+}
+
+run_app() {
+    local current code apk update body
+    echo "::step Setting the version to $PM_VERSION"
+    current=$(file_version .)
+    if [ "$(printf '%s\n' "$current" "$PM_VERSION" | sort -V | tail -n 1)" != "$PM_VERSION" ]; then
+        echo "::fail The app is at $current already; release that version or a higher one"
+        exit 1
+    fi
+    # Android and the updater compare versionCode, not the name: every release needs a higher one,
+    # also one made again after a removed release, whose files carry its name already (a phone may
+    # have installed the removed build).
+    code=$(sed -n -E 's/^ *versionCode = ([0-9]+).*/\1/p' "$VERSION_FILE")
+    sed -i -E "s/^( *versionCode = )[0-9]+/\1$((code + 1))/; s/^( *versionName = )\"[^\"]+\"/\1\"$PM_VERSION\"/" "$VERSION_FILE"
+    grep -E "^ *version(Code|Name) = " "$VERSION_FILE"
+    # A fresh clone lacks what git ignores: where the SDK is, the image database and the keystore.
+    printf 'sdk.dir=%s\n' "$(sdk_dir)" > local.properties
+    mkdir -p "$CARDDB"
+    if ! cp -r "$PM_PROJECT_DIR/$CARDDB/carddb" "$CARDDB/"; then
+        echo "::fail The image database couldn't be copied from $PM_PROJECT_DIR/$CARDDB; nothing was pushed"
+        exit 1
+    fi
+
+    echo "::step Running the unit tests"
+    if ! "${GRADLE[@]}" :app:testDebugUnitTest </dev/null; then
+        echo "::fail The unit tests failed; nothing was pushed"
+        exit 1
+    fi
+
+    echo "::step Building and signing the APK"
+    if ! "${GRADLE[@]}" :app:assembleRelease "-PMTG_KEYSTORE_FILE=$PM_PROJECT_DIR/keystore.jks" </dev/null; then
+        echo "::fail Building the APK failed; nothing was pushed"
+        exit 1
+    fi
+    apk="$PM_WORK_DIR/mtg-scanner-$PM_VERSION.apk"
+    if ! cp app/build/outputs/apk/release/app-release.apk "$apk"; then
+        echo "::fail No signed APK came out of the build (keystore.jks or its passwords?); nothing was pushed"
+        exit 1
+    fi
+
+    echo "::step Verifying the APK"
+    verify_apk "$apk"
+    # What the installed apps read to offer this version (update/Updater.kt's Release).
+    update="$PM_WORK_DIR/update.json"
+    printf '{"versionCode": %s, "versionName": "%s", "url": "%s", "sha256": "%s", "size": %s}\n' \
+        "$(apk_field "$apk" versionCode)" "$PM_VERSION" \
+        "https://github.com/$REPO/releases/download/$PM_TAG/$(basename "$apk")" \
+        "$(sha256sum "$apk" | cut -d ' ' -f 1)" "$(stat -c %s "$apk")" | tee "$update"
+
+    git diff --quiet || git commit --quiet -am "Release $PM_TAG"
+    git tag -a "$PM_TAG" -m "$APP_NAME $PM_VERSION"
+
+    body="$PM_WORK_DIR/release-body.md"
+    {
+        if [ -s "${PM_NOTES_FILE:-}" ]; then
+            echo "## Changes"
+            echo
+            cat "$PM_NOTES_FILE"
+            echo
+        fi
+        echo "## Getting it"
+        echo
+        echo "On the phone, download \`$(basename "$apk")\` below and open it; Android asks to allow"
+        echo "installing from the browser first. An installed app finds newer versions by itself and"
+        echo "offers them in a yellow bar on its first screen."
+        if [ -n "${PM_PREVIOUS_TAG:-}" ]; then
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$REPO" "$PM_PREVIOUS_TAG" "$PM_TAG"
+        fi
+    } > "$body"
+
+    if [ "${PM_DRY_RUN:-}" = 1 ]; then
+        echo "::warn Dry run: $apk was built and verified, nothing was pushed"
+        return 0
+    fi
+
+    echo "::point-of-no-return"
+    echo "::step Pushing $PM_DEFAULT_BRANCH and $PM_TAG"
+    if ! git push --quiet origin "HEAD:$PM_DEFAULT_BRANCH"; then
+        echo "::fail Pushing $PM_DEFAULT_BRANCH failed; nothing was pushed"
+        exit 1
+    fi
+    [ "$(git rev-parse HEAD)" = "$PM_SOURCE_COMMIT" ] || echo "::commit $(git rev-parse HEAD)"
+    if ! git push --quiet origin "$PM_TAG"; then
+        echo "::fail $PM_DEFAULT_BRANCH has the release commit, but pushing $PM_TAG failed; push the tag and make the release by hand"
+        exit 1
+    fi
+
+    echo "::step Creating the GitHub release"
+    if ! gh release create "$PM_TAG" --repo "$REPO" --title "$APP_NAME $PM_VERSION" --notes-file "$body" "$apk" "$update" </dev/null; then
+        echo "::fail $PM_TAG is pushed, but creating its GitHub release failed." \
+            "Remove $PM_TAG on the project's page and release again"
+        exit 1
+    fi
+    echo "::url $(gh release view "$PM_TAG" --repo "$REPO" --json url --jq .url)"
+}
+
+run() {
+    : "${PM_VERSION:?}" "${PM_TAG:?}" "${PM_WORK_DIR:?}"
+    case "${1:-}" in
+        app) : "${PM_PROJECT_DIR:?}" "${PM_DEFAULT_BRANCH:?}" "${PM_SOURCE_COMMIT:?}"; run_app ;;
+        *) echo "::fail Unknown action: ${1:-}"; exit 2 ;;
+    esac
+}
+
+check() {
+    case "${1:-}" in
+        app) check_app ;;
+        *) echo "::fail Unknown action: ${1:-}"; return 2 ;;
+    esac
+}
+
+case "${1:-}" in
+    describe) describe ;;
+    check) check "${2:-}" ;;
+    run) run "${2:-}" ;;
+    *) echo "usage: release describe | check ACTION | run ACTION" >&2; exit 2 ;;
+esac

@@ -127,7 +127,17 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
             Section("About")
             Info("Image database", index?.let { "${"%,d".format(it.size)} card faces, built ${it.builtAt.take(10)}" } ?: "not installed")
             Info("Card names", catalog?.let { "%,d".format(it.names.size) } ?: "not loaded yet")
-            Info("Version", BuildConfig.VERSION_NAME)
+            Info("Version", "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+            val updater = container.updater
+            if (updater.enabled) {
+                Action("Check for updates", "A newer release shows as a yellow bar on the first screen") {
+                    container.inBackground(context, "Couldn't check for updates") {
+                        updater.check(byHand = true)?.let { "Version ${it.versionName} is available: see the bar on the first screen" } ?: "Up to date"
+                    }.then(container) { toast(context, it) }
+                }
+            } else {
+                Note("A development build: it doesn't look for updates, the released app does.")
+            }
         }
     }
 
