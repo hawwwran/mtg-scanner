@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CameraAlt
@@ -68,6 +69,7 @@ import com.hawwwran.mtgscanner.data.DeckMatch
 import com.hawwwran.mtgscanner.data.DeckSummary
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.UNSORTED_ID
+import com.hawwwran.mtgscanner.data.countsInTotal
 import com.hawwwran.mtgscanner.data.db.DeckEntity
 import com.hawwwran.mtgscanner.data.searchDecks
 import com.hawwwran.mtgscanner.data.sortDecks
@@ -85,7 +87,8 @@ import kotlinx.coroutines.launch
  * no deck or binder) first in both. The search keeps the rows whose name or cards match, marked
  * which. [onOpenDeck] gets null for Unsorted, and the search when the row was kept for its cards
  * alone; [onScanInto] opens the scanner into a deck (null = Unsorted), [onScan] into the one it
- * scanned into last; [onTakeCover] the camera for a deck's cover.
+ * scanned into last; [onTakeCover] the camera for a deck's cover. [onValueHistory] shows a deck's
+ * value over time, [onCollectionValue] the whole collection's.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +98,8 @@ fun DecksScreen(
     onScan: () -> Unit,
     onSettings: () -> Unit,
     onTakeCover: (Long) -> Unit,
+    onValueHistory: (Long) -> Unit,
+    onCollectionValue: () -> Unit,
 ) {
     val context = LocalContext.current
     val container = rememberContainer()
@@ -132,7 +137,7 @@ fun DecksScreen(
                             // The list shown: Unsorted and the decks, or Unsorted and the binders (the user's pick).
                             summaries?.takeIf { it.isNotEmpty() }?.let { rows ->
                                 // Decks of proxies are left out of the price (the user's pick), not the count.
-                                val counted = rows.filter { it.deck?.inTotal != false }
+                                val counted = rows.filter { it.deck.countsInTotal }
                                 val unpriced = counted.sumOf { it.unpriced }
                                 Text(
                                     "All: ${count(rows.sumOf { it.cards }, "card")} · ${pricing.format(counted.sumOf { it.price })}" +
@@ -145,6 +150,9 @@ fun DecksScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onCollectionValue) {
+                            Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = "Collection value")
+                        }
                         IconButton(onClick = onScan) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan") }
                         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                     },
@@ -193,6 +201,7 @@ fun DecksScreen(
                         onRename = { renaming = summary },
                         onDelete = { deleting = summary },
                         onChangeKind = { changingKind = summary },
+                        onValueHistory = { onValueHistory(summary.deck.id) },
                     )
                 }
                 HorizontalDivider()
@@ -317,6 +326,7 @@ private fun DeckRow(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onChangeKind: () -> Unit,
+    onValueHistory: () -> Unit,
 ) {
     val summary = match.summary
     val cover = summary.deck?.coverPath
@@ -359,6 +369,7 @@ private fun DeckRow(
             onTakeCover = onTakeCover,
             kind = summary.deck?.deckKind,
             onChangeKind = onChangeKind,
+            onValueHistory = onValueHistory,
         )
     }
 }
@@ -458,7 +469,7 @@ private fun MatchingCards(cards: List<CardMatch>) {
 
 @Composable
 private fun DeckPrice(summary: DeckSummary, now: Long, pricing: Pricing) {
-    val inTotal = summary.deck?.inTotal != false
+    val inTotal = summary.deck.countsInTotal
     Column(horizontalAlignment = Alignment.End) {
         Text(
             pricing.format(summary.price),

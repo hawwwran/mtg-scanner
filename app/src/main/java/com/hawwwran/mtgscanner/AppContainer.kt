@@ -12,6 +12,7 @@ import com.hawwwran.mtgscanner.data.CardRulesRepository
 import com.hawwwran.mtgscanner.data.DeckRepository
 import com.hawwwran.mtgscanner.data.ExchangeRates
 import com.hawwwran.mtgscanner.data.ForgeImport
+import com.hawwwran.mtgscanner.data.PriceHistory
 import com.hawwwran.mtgscanner.data.Pricing
 import com.hawwwran.mtgscanner.data.ScanRepository
 import com.hawwwran.mtgscanner.data.Settings
@@ -65,18 +66,19 @@ class AppContainer(app: Application) {
         .addMigrations(
             ScanDatabase.MIGRATION_1_2, ScanDatabase.MIGRATION_2_3, ScanDatabase.MIGRATION_3_4, ScanDatabase.MIGRATION_4_5,
             ScanDatabase.MIGRATION_5_6, ScanDatabase.MIGRATION_6_7, ScanDatabase.MIGRATION_7_8, ScanDatabase.MIGRATION_8_9,
-            ScanDatabase.MIGRATION_9_10, ScanDatabase.MIGRATION_10_11, ScanDatabase.MIGRATION_11_12,
+            ScanDatabase.MIGRATION_9_10, ScanDatabase.MIGRATION_10_11, ScanDatabase.MIGRATION_11_12, ScanDatabase.MIGRATION_12_13,
         )
         .build()
     private val photoDir = File(app.filesDir, "scans")
     private val tcgplayerFoils = TcgplayerFoils(otherHttp, scryfall::tcgplayerGroup)
-    val scans = ScanRepository(db, photoDir, appScope, scryfall::freshCards, tcgplayerFoils::prices)
+    val priceHistory = PriceHistory(db)
+    val scans = ScanRepository(db, photoDir, appScope, priceHistory, scryfall::freshCards, tcgplayerFoils::prices)
     val decks = DeckRepository(db, app.getSharedPreferences("decks", Context.MODE_PRIVATE), photoDir)
     val cardRules = CardRulesRepository(db, visual.file, visual::awaitInitialized)
     val settings = Settings(app.getSharedPreferences("settings", Context.MODE_PRIVATE))
     val rates = ExchangeRates(otherHttp, File(app.filesDir, "rates.json"))
 
-    val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans)
+    val backups = Backups(db, photoDir, app.contentResolver, decks, settings, scans, priceHistory)
     val forgeImport = ForgeImport(app.contentResolver, scryfall, scans)
 
     /** How every price shows: the chosen currency, converted with the latest rates. */

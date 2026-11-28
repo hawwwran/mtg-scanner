@@ -17,6 +17,9 @@ import java.util.zip.ZipOutputStream
 
 class BackupFileTest {
 
+    /** A time in the app's life (2026-10-26): no price is older ([HISTORY_BEGINS]). */
+    private val t0 = 1_793_000_000_000L
+
     @get:Rule
     val temp = TemporaryFolder()
 
@@ -155,6 +158,43 @@ class BackupFileTest {
         assertEquals(backup, read)
         assertEquals(setOf("photos/abc.jpg", "photos/abc-card.jpg"), staged.keys)
         assertTrue(staged.getValue("photos/abc.jpg").readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+    }
+
+    @Test
+    fun `a full backup carries the price history, by printing`() {
+        val none = Double.NaN
+        val history = listOf(
+            BackupPrices("bolt", longArrayOf(t0 + 100, t0 + 200), doubleArrayOf(1.0, 1.5), doubleArrayOf(none, none), doubleArrayOf(none, none), doubleArrayOf(none, 4.0), doubleArrayOf(none, none)),
+            BackupPrices("fow", longArrayOf(t0 + 86_400_000L * 2), doubleArrayOf(none), doubleArrayOf(none), doubleArrayOf(80.0), doubleArrayOf(none), doubleArrayOf(none)),
+        )
+        val points = listOf(
+            pricePoint("bolt", t0 + 100, eur = 1.0),
+            pricePoint("bolt", t0 + 200, eur = 1.5, usdFoil = 4.0),
+            pricePoint("fow", t0 + 86_400_000L * 2, usd = 80.0),
+        )
+        assertEquals(points, history.flatMap { it.toPoints() })
+        val backup = Backup(kind = Backup.Kind.ALL, exportedAt = 9, decks = emptyList(), scans = emptyList())
+        val zip = ByteArrayOutputStream().also { writeBackup(it, backup, emptyMap(), history) }
+        val into = temp.newFolder("staged-prices")
+        val staged = HashMap<String, File>()
+        assertEquals(backup, readBackup(ByteArrayInputStream(zip.toByteArray()), { File(into, it) }, staged))
+        val read = staged.getValue("prices.json").inputStream().use { input -> backupPricesIn(input).toList() }
+        assertEquals(points, read.flatMap { it.toPoints() })
+        // A missing price is null in the file (JSON has no NaN).
+        val json = """{"scryfallId":"x","at":[1793000000005,1793000000006],"eur":[1.5,null],"eurFoil":[null,null],"usd":[null,2.0],"usdFoil":[null,null],"usdEtched":[null,null]}"""
+        val parsed = kotlinx.serialization.json.Json.decodeFromString(BackupPrices.serializer(), json)
+        assertEquals(listOf(pricePoint("x", t0 + 5, eur = 1.5), pricePoint("x", t0 + 6, usd = 2.0)), parsed.toPoints())
+        // A row without a price, or past a column cut short (hand-edited), is left out.
+        val damaged = """{"scryfallId":"x","at":[1793000000005,1793000000006,1793000000007],"eur":[null,1.0,2.0],"eurFoil":[null,null],"usd":[null,null,null],"usdFoil":[null,null,null],"usdEtched":[null,null,null]}"""
+        assertEquals(listOf(pricePoint("x", t0 + 6, eur = 1.0)), kotlinx.serialization.json.Json.decodeFromString(BackupPrices.serializer(), damaged).toPoints())
+        // An entry that can't be read ends the history there; what came before it is read.
+        val bad = """[{"scryfallId":"y","at":[${t0 + 5}],"eur":[1.0],"eurFoil":[null],"usd":[null],"usdFoil":[null],"usdEtched":[null]},{"scryfallId":"x"}]"""
+        val seen = mutableListOf<String>()
+        assertThrows(IllegalArgumentException::class.java) { backupPricesIn(ByteArrayInputStream(bad.toByteArray())).forEach { seen += it.scryfallId } }
+        assertEquals(listOf("y"), seen)
+        // A file with the history inside backup.json (this version's first builds) reads, without it.
+        val inline = """{"kind":"ALL","exportedAt":1,"decks":[],"scans":[],"priceHistory":[{"scryfallId":"x"}]}"""
+        assertEquals(0, kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(Backup.serializer(), inline).scans.size)
     }
 
     @Test

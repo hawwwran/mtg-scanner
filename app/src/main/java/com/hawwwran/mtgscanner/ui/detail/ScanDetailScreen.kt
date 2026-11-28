@@ -68,6 +68,7 @@ import com.hawwwran.mtgscanner.ui.decks.DeckPicker
 import com.hawwwran.mtgscanner.ui.decks.rememberCopiesShown
 import com.hawwwran.mtgscanner.ui.decks.rememberDeck
 import com.hawwwran.mtgscanner.ui.formatPriceAge
+import com.hawwwran.mtgscanner.ui.history.CardPriceHistory
 import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.printing.EditionSheet
 import com.hawwwran.mtgscanner.ui.printing.LanguagePicker
@@ -191,6 +192,8 @@ fun ScanDetailScreen(id: Long, onBack: () -> Unit, onTakePhoto: () -> Unit) {
                 }, boards = Board.entries)
                 CardLegality(s, deck)
             }
+            // Under the controls: it appears once read, and mustn't move them under the finger.
+            CardPriceHistory(s)
             Text("OCR text", style = MaterialTheme.typography.titleSmall)
             Text(s.ocrText.ifBlank { "(none)" }, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }

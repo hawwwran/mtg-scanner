@@ -3,7 +3,7 @@
 Where the project stands. Read this first; update it whenever something is finished, started
 or decided. Designs for bigger pieces of work live in `docs/plans/`.
 
-Last updated: 2026-10-23
+Last updated: 2026-11-28
 
 ## Done
 
@@ -323,6 +323,28 @@ Last updated: 2026-10-23
   on add in the background and on refresh, where a failed download keeps the stored price. No Cardmarket price: other currencies convert from USD. Checked on
   the phone: the Signet's refresh gave 3,56 US$ (77,08 Kč), the deck's "+1 without a price"
   went; counts unchanged.
+
+- Price history (user, 2026-11-28, built while they were away; `docs/plans/price-history.md`).
+  Every price the app gets from Scryfall is kept by printing (DB v13, `price_history`: one row per
+  printing and local day, the day's newest retrieval): adds, matches, refreshes, the
+  TCGplayer foil price filled in later, restores from the bin, and imports. An add now also gives
+  the printing's older copies its newest prices, as a refresh does (copies added on other days
+  held their own until a refresh: 101 printings on the phone). The card's screen has a "Price history" chart (its
+  finish, one copy, a dot per known price, low and high). A deck's, binder's or Unsorted's ⋮ has
+  "Value history": the value of its cards over time, each from the day it was added at the price
+  known then (the first known one standing in before). The chart icon on the decks list shows the
+  collection's: Decks, Binders, Unsorted (when it has cards) and All, out-of-total decks and cards
+  left out as in the sums. Both list the days the value changed. In the chosen currency at today's
+  rates. Full backups carry the history; imports add to it. DB v13 rehearsed on a copy of the
+  phone's DB (every table as Room's v13 schema; 3783 scans, 32 decks, 3 deleted, 2193 card rules
+  kept; history started with 2915 points for all 2842 priced printings) and migrated on the phone
+  after a backup (`temp/db-backup-v12-1128`, with its WAL), all kept. Checked on the phone: the
+  collection chart ends on the app's totals (Decks + Unsorted is the decks list's All, Binders +
+  Unsorted the binders list's, to the haléř; a deck out of the total left out), a drag reading
+  1 Nov, a deck's value history from its ⋮ (as its row says), Badlands' chart before and after
+  Refresh price (a second point; the collection's Decks and Binders and the deck's value each up by
+  the same amount, one copy in a deck and one in a binder). Not tried on the phone: a backup's export and import (unit-tested), a
+  restore from the bin.
 
 ## Next
 

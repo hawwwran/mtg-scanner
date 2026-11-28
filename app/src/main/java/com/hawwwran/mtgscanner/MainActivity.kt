@@ -16,6 +16,8 @@ import com.hawwwran.mtgscanner.ui.decks.DeckScreen
 import com.hawwwran.mtgscanner.ui.decks.DecksScreen
 import com.hawwwran.mtgscanner.ui.decks.ForgeImportDialog
 import com.hawwwran.mtgscanner.ui.detail.ScanDetailScreen
+import com.hawwwran.mtgscanner.ui.history.CollectionValueScreen
+import com.hawwwran.mtgscanner.ui.history.DeckValueScreen
 import com.hawwwran.mtgscanner.ui.photo.DeckCoverScreen
 import com.hawwwran.mtgscanner.ui.photo.RetakePhotoScreen
 import com.hawwwran.mtgscanner.ui.rememberContainer
@@ -63,7 +65,14 @@ private fun AppNavigation() {
                 onScan = { openScanner(decks.target.value) },
                 onSettings = { nav.navigate("settings") },
                 onTakeCover = openCover,
+                // Single top: a double tap opened two of them.
+                onValueHistory = { deckId -> nav.navigate("decks/$deckId/value") { launchSingleTop = true } },
+                onCollectionValue = { nav.navigate("value") { launchSingleTop = true } },
             )
+        }
+        composable("value") { CollectionValueScreen(onBack = { nav.popBackStack() }) }
+        composable("decks/{deckId}/value", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->
+            DeckValueScreen(deckId = entry.arguments!!.getLong("deckId").takeIf { it != UNSORTED_ID }, onBack = { nav.popBackStack() })
         }
         composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onTrash = { nav.navigate("trash") }) }
         composable("trash") { TrashScreen(onBack = { nav.popBackStack() }) }
@@ -93,6 +102,7 @@ private fun AppNavigation() {
                 onOpenScan = { id -> nav.navigate("scans/$id") },
                 onScanInto = { openScanner(deckId) },
                 onTakeCover = { deckId?.let(openCover) },
+                onValueHistory = { nav.navigate("decks/${deckId ?: UNSORTED_ID}/value") { launchSingleTop = true } },
             )
         }
         composable("decks/{deckId}/cover", arguments = listOf(navArgument("deckId") { type = NavType.LongType })) { entry ->

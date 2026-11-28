@@ -206,6 +206,16 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   Scryfall, which links the plain product; `TcgplayerFoils` reads it from TCGCSV (TCGplayer's
   data copied daily; the set's group id from Scryfall's `/sets`) into `priceUsdFoil`, after an
   add in the background and on refresh.
+- Price history (`docs/plans/price-history.md`): `PriceHistory` keeps every price
+  `ScanRepository` stores (and imports bring) by printing, one `PricePoint` per printing and local
+  day, the day's newest retrieval (`merged`); deleting cards leaves it. Charts read it
+  compactly (`PrintingHistory`: arrays, not a row object each; it grows with every refresh): a
+  card's prices (`ui/history/CardPriceHistory`, its screen), a deck's or the collection's value
+  (`ValueHistoryScreen`, from a deck's ⋮ and the decks list's chart icon). `valueOver` (pure)
+  counts each card from its `createdAt` at the price known then (the first known standing in
+  before it), at each local day's end (`dayEnds`), and now at its row's own price, so a line ends
+  on the totals. `LineChart` is the Canvas chart. Full backups carry the history as an entry of
+  their own (`prices.json`, `BackupPrices`). Which price column a finish reads is `Finish.eurColumn` / `usdColumn`.
 - `AppContainer`: hand-wired singletons, no DI framework. The shared OkHttp client sets the
   Scryfall User-Agent for API and image (Coil) requests.
 
@@ -288,9 +298,10 @@ Gradle daemon runs on JDK 21 (`gradle.properties`); the machine default JDK 25 i
   longer passes on. Tried and dropped: tying lines to cards
   by observation, and set-only lines under the title: each fix opened another case of a
   neighbour's star or a lost one. Prices shown are the owned finish's (`priceEurOwned`;
-  Scryfall has no EUR price for etched). Scan DB is version 12 (4: deck parts, 5: the `trash`
+  Scryfall has no EUR price for etched). Scan DB is version 13 (4: deck parts, 5: the `trash`
   table, 6: `decks.inTotal`, 7: `scans.printingLang`, 8: `decks.coverPath`, 9: `decks.kind`,
-  10: `scans.copies`, 11: `decks.format` and the `card_rules` table, 12: `scans.inTotal`); Room schemas are exported
+  10: `scans.copies`, 11: `decks.format` and the `card_rules` table, 12: `scans.inTotal`,
+  13: the `price_history` table); Room schemas are exported
   from v3 on (`app/schemas/`).
 - Bottom line zoom: when the frames read no number, the card's bottom-left strip (found by the
   picture) is OCR'd at twice its size and read against the card's printings (`ZoomedLine`, in

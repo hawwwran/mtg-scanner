@@ -30,7 +30,7 @@ class DeckSummaryTest {
     ) = DeckCard(
         deckId = deck, name = name, board = board, copies = copies, colorIdentity = identity, pricesAt = pricesAt, setCode = "dsk", collectorNumber = "1",
         priceEur = eur, priceEurFoil = null, priceUsd = null, priceUsdFoil = null, priceUsdEtched = null,
-        finishes = finishes, starLines = "", finishByHand = null, inTotal = inTotal,
+        finishes = finishes, starLines = "", finishByHand = null, inTotal = inTotal, scryfallId = "id", createdAt = 0,
     )
 
     @Test

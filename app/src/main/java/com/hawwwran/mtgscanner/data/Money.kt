@@ -40,15 +40,17 @@ data class Rates(val perEuro: Map<Money, Double>, val date: String) {
  */
 class Pricing(val money: Money, val rates: Rates?, private val locale: Locale = Locale.getDefault()) {
 
-    fun of(copy: PricedCopy): Double? {
-        val finish = copy.finish // worked out from the star lines: once
-        val eur = copy.pricesEur[finish]
-        val usd = copy.pricesUsd[finish]
-        return when (money) {
-            Money.EUR -> eur ?: convert(usd, Money.USD)
-            Money.USD -> usd ?: convert(eur, Money.EUR)
-            Money.GBP, Money.CZK -> convert(eur, Money.EUR) ?: convert(usd, Money.USD)
-        }
+    // The finish is worked out from the star lines: once.
+    fun of(copy: PricedCopy): Double? = of(copy.finish, copy::price)
+
+    /** [finish]'s price among a printing's prices ([prices] by column: a scan's, a point of its history). */
+    fun of(finish: Finish, prices: (PriceColumn) -> Double?): Double? = of(finish.eurColumn?.let(prices), prices(finish.usdColumn))
+
+    /** A finish's price from its Cardmarket ([eur]) and TCGplayer ([usd]) prices. */
+    private fun of(eur: Double?, usd: Double?): Double? = when (money) {
+        Money.EUR -> eur ?: convert(usd, Money.USD)
+        Money.USD -> usd ?: convert(eur, Money.EUR)
+        Money.GBP, Money.CZK -> convert(eur, Money.EUR) ?: convert(usd, Money.USD)
     }
 
     fun convert(amount: Double?, from: Money): Double? {
@@ -62,11 +64,15 @@ class Pricing(val money: Money, val rates: Rates?, private val locale: Locale = 
 
     fun format(amount: Double): String = formatter.format(amount)
 
-    private val formatter: NumberFormat by lazy {
-        NumberFormat.getCurrencyInstance(locale).apply {
-            currency = java.util.Currency.getInstance(money.code)
-            minimumFractionDigits = 2
-            maximumFractionDigits = 2
-        }
+    /** With [fractionDigits] decimals: a chart's axis, whole units where its ticks step by them. */
+    fun format(amount: Double, fractionDigits: Int): String =
+        if (fractionDigits == 2) format(amount) else currencyFormat(fractionDigits).format(amount)
+
+    private val formatter: NumberFormat by lazy { currencyFormat(2) }
+
+    private fun currencyFormat(fractionDigits: Int): NumberFormat = NumberFormat.getCurrencyInstance(locale).apply {
+        currency = java.util.Currency.getInstance(money.code)
+        minimumFractionDigits = fractionDigits
+        maximumFractionDigits = fractionDigits
     }
 }

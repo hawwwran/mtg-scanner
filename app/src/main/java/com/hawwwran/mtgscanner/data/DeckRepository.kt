@@ -70,6 +70,9 @@ private fun summary(deck: DeckEntity?, scans: List<DeckCard>, price: (PricedCopy
     )
 }
 
+/** Whether a sum over decks counts this one's price: Unsorted (null) does, a deck left out by hand (proxies) doesn't. */
+val DeckEntity?.countsInTotal: Boolean get() = this?.inTotal != false
+
 /** Color letters in the usual WUBRG order, each once; anything else dropped. */
 fun wubrg(colors: Iterable<String>): String = "WUBRG".filter { c -> colors.any { it.equals(c.toString(), ignoreCase = true) } }
 
@@ -173,6 +176,9 @@ class DeckRepository(private val db: ScanDatabase, private val prefs: SharedPref
             .flowOn(Dispatchers.Default)
 
     fun observeAll(): Flow<List<DeckEntity>> = decks.observeAll()
+
+    /** Every card as the decks list and the value charts read it ([DeckCard]). */
+    fun observeCards(): Flow<List<DeckCard>> = scans.observeDeckCards()
 
     fun observe(id: Long): Flow<DeckEntity?> = decks.observe(id)
 

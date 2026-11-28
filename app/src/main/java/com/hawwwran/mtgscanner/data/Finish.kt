@@ -2,6 +2,9 @@ package com.hawwwran.mtgscanner.data
 
 import com.hawwwran.mtgscanner.recognition.StarLine
 
+/** A printing's prices as Scryfall gives them and scans, the history and backups keep them. */
+enum class PriceColumn { EUR, EUR_FOIL, USD, USD_FOIL, USD_ETCHED }
+
 /** [scryfall]: the name in a card's `finishes`. */
 enum class Finish(val scryfall: String, val label: String) {
     NONFOIL("nonfoil", "non-foil"),
@@ -10,6 +13,21 @@ enum class Finish(val scryfall: String, val label: String) {
 
     /** How a list marks the copy; a plain one isn't marked. */
     val tag: String? get() = label.takeIf { this != NONFOIL }
+
+    /** Where its Cardmarket price is; Scryfall has none for etched foils. */
+    val eurColumn: PriceColumn?
+        get() = when (this) {
+            NONFOIL -> PriceColumn.EUR
+            FOIL -> PriceColumn.EUR_FOIL
+            ETCHED -> null
+        }
+
+    val usdColumn: PriceColumn
+        get() = when (this) {
+            NONFOIL -> PriceColumn.USD
+            FOIL -> PriceColumn.USD_FOIL
+            ETCHED -> PriceColumn.USD_ETCHED
+        }
 }
 
 /**
@@ -61,11 +79,19 @@ interface PricedCopy {
 
     val finish: Finish get() = finishOf(finishOptions, Finish.entries.firstOrNull { it.name == finishByHand }, starRead)
 
-    val pricesEur: Map<Finish, Double?> get() = mapOf(Finish.NONFOIL to priceEur, Finish.FOIL to priceEurFoil)
-    val pricesUsd: Map<Finish, Double?> get() = mapOf(Finish.NONFOIL to priceUsd, Finish.FOIL to priceUsdFoil, Finish.ETCHED to priceUsdEtched)
+    fun price(column: PriceColumn): Double? = when (column) {
+        PriceColumn.EUR -> priceEur
+        PriceColumn.EUR_FOIL -> priceEurFoil
+        PriceColumn.USD -> priceUsd
+        PriceColumn.USD_FOIL -> priceUsdFoil
+        PriceColumn.USD_ETCHED -> priceUsdEtched
+    }
 
-    val priceEurOwned: Double? get() = pricesEur[finish]
-    val priceUsdOwned: Double? get() = pricesUsd[finish]
+    val pricesEur: Map<Finish, Double?> get() = Finish.entries.mapNotNull { f -> f.eurColumn?.let { f to price(it) } }.toMap()
+    val pricesUsd: Map<Finish, Double?> get() = Finish.entries.associateWith { price(it.usdColumn) }
+
+    val priceEurOwned: Double? get() = finish.eurColumn?.let(::price)
+    val priceUsdOwned: Double? get() = price(finish.usdColumn)
 }
 
 /**

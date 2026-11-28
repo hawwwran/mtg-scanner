@@ -16,6 +16,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.hawwwran.mtgscanner.data.DeckKind
 import com.hawwwran.mtgscanner.data.PricedCopy
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -157,7 +159,7 @@ interface ScanDao {
 
     @Query(
         "SELECT deckId, name, board, copies, colorIdentity, pricesAt, setCode, collectorNumber, priceEur, priceEurFoil, priceUsd, " +
-            "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand, inTotal FROM scans",
+            "priceUsdFoil, priceUsdEtched, finishes, starLines, finishByHand, inTotal, scryfallId, createdAt FROM scans",
     )
     fun observeDeckCards(): Flow<List<DeckCard>>
 
@@ -202,6 +204,16 @@ interface ScanDao {
     @Query("UPDATE scans SET photoPath = :photoPath WHERE id = :id")
     suspend fun setPhoto(id: Long, photoPath: String)
 
+    /** The prices of these printings' scans (at most 999: SQLite's argument limit on older versions). */
+    @Query("SELECT id, scryfallId, pricesAt, priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched FROM scans WHERE scryfallId IN (:printings)")
+    suspend fun pricesOf(printings: List<String>): List<ScanPrices>
+
+    @Query(
+        "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, priceUsdFoil = :usdFoil, " +
+            "priceUsdEtched = :usdEtched, pricesAt = :at WHERE id = :id",
+    )
+    suspend fun setPricesOf(id: Long, eur: Double?, eurFoil: Double?, usd: Double?, usdFoil: Double?, usdEtched: Double?, at: Long)
+
     /** Prices belong to the printing: every scan of it gets them. [keepUsdFoil] leaves the stored foil price. */
     @Query(
         "UPDATE scans SET priceEur = :eur, priceEurFoil = :eurFoil, priceUsd = :usd, " +
@@ -212,9 +224,16 @@ interface ScanDao {
         scryfallId: String, eur: Double?, eurFoil: Double?, usd: Double?, usdFoil: Double?, keepUsdFoil: Boolean, usdEtched: Double?, at: Long,
     )
 
-    /** A foil sold apart (TcgplayerFoils), on the scans whose printing Scryfall gave no foil price. */
-    @Query("UPDATE scans SET priceUsdFoil = :price WHERE scryfallId = :scryfallId AND priceUsdFoil IS NULL")
-    suspend fun setSeparateFoilPrice(scryfallId: String, price: Double)
+    /**
+     * The TCGplayer foil price the printing's scans hold (a refresh that couldn't read one keeps
+     * it): the newest card's, as copies can hold different ones until a refresh.
+     */
+    @Query("SELECT priceUsdFoil FROM scans WHERE scryfallId = :scryfallId AND priceUsdFoil IS NOT NULL ORDER BY createdAt DESC LIMIT 1")
+    suspend fun usdFoilOf(scryfallId: String): Double?
+
+    /** A foil sold apart (TcgplayerFoils): its price, read now or the copies' kept one, on every scan of the printing. */
+    @Query("UPDATE scans SET priceUsdFoil = :price WHERE scryfallId = :scryfallId")
+    suspend fun setUsdFoil(scryfallId: String, price: Double)
 
     @Query("SELECT DISTINCT scryfallId FROM scans WHERE colorIdentity IS NULL")
     suspend fun scryfallIdsWithoutColorIdentity(): List<String>
@@ -223,7 +242,19 @@ interface ScanDao {
     suspend fun setColorIdentity(scryfallId: String, identity: String)
 }
 
-/** A scan as the deck list needs it: without the photo and OCR text it doesn't use. */
+/** A scan's prices and their printing, as copies of a printing are brought to its newest. */
+data class ScanPrices(
+    val id: Long,
+    val scryfallId: String,
+    val pricesAt: Long,
+    val priceEur: Double?,
+    val priceEurFoil: Double?,
+    val priceUsd: Double?,
+    val priceUsdFoil: Double?,
+    val priceUsdEtched: Double?,
+)
+
+/** A scan as the deck list and the value history need it: without the photo and OCR text they don't use. */
 data class DeckCard(
     val deckId: Long?,
     val name: String,
@@ -242,6 +273,8 @@ data class DeckCard(
     override val starLines: String,
     override val finishByHand: String?,
     override val inTotal: Boolean,
+    val scryfallId: String,
+    val createdAt: Long,
 ) : PricedCopy
 
 /**
@@ -350,7 +383,40 @@ interface CardRulesDao {
     suspend fun get(names: List<String>): List<CardRulesEntity>
 }
 
-@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class, CardRulesEntity::class], version = 12)
+/**
+ * A printing's prices as the app got them from Scryfall at [at] (epoch ms), in the scans' price
+ * columns' terms; null where Scryfall had none. One row per printing and local [day] ([dayOf]):
+ * Scryfall's prices change once a day, and the day's newest retrieval is its row, whole
+ * ([com.hawwwran.mtgscanner.data.merged]). Local, as the charts read the end of each
+ * local day: a retrieval after midnight mustn't replace the one the day before ended with. Kept
+ * by printing, not by scan: deleting a card or a deck leaves its printing's history.
+ */
+@Entity(tableName = "price_history", primaryKeys = ["scryfallId", "day"])
+data class PricePoint(
+    val scryfallId: String,
+    val day: Long,
+    val at: Long,
+    val eur: Double?,
+    val eurFoil: Double?,
+    val usd: Double?,
+    val usdFoil: Double?,
+    val usdEtched: Double?,
+)
+
+/** The day [PricePoint.day] files a retrieval at [at] under: its date in [zone], as an epoch day. */
+fun dayOf(at: Long, zone: ZoneId = ZoneId.systemDefault()): Long = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().toEpochDay()
+
+@Dao
+interface PriceHistoryDao {
+    /** At most 999 printings and days together (SQLite's argument limit on older versions). */
+    @Query("SELECT * FROM price_history WHERE scryfallId IN (:printings) AND day IN (:days)")
+    suspend fun onDays(printings: List<String>, days: List<Long>): List<PricePoint>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(points: List<PricePoint>)
+}
+
+@Database(entities = [ScanEntity::class, DeckEntity::class, TrashEntity::class, CardRulesEntity::class, PricePoint::class], version = 13)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun scans(): ScanDao
 
@@ -359,6 +425,8 @@ abstract class ScanDatabase : RoomDatabase() {
     abstract fun trash(): TrashDao
 
     abstract fun cardRules(): CardRulesDao
+
+    abstract fun priceHistory(): PriceHistoryDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -446,6 +514,43 @@ abstract class ScanDatabase : RoomDatabase() {
         val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE scans ADD COLUMN inTotal INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /**
+         * Price history; the SQL creating it is Room's own (schemas/13.json). It starts with what
+         * the scans hold: each scan's prices as fetched at its pricesAt (scans of one printing
+         * added on different days keep different ones), the newest of a local day ([dayOf]: the
+         * date in the device's zone, as an epoch day) per printing, as recording keeps it.
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `price_history` (`scryfallId` TEXT NOT NULL, `day` INTEGER NOT NULL, `at` INTEGER NOT NULL, " +
+                        "`eur` REAL, `eurFoil` REAL, `usd` REAL, `usdFoil` REAL, `usdEtched` REAL, PRIMARY KEY(`scryfallId`, `day`))",
+                )
+                // Inserted oldest first, so a day's newest replaces the others; of scans with the same
+                // retrieval (a cached card) the one with the most prices. Times a clock got wrong
+                // stay out, as pricePoint keeps them out: before HISTORY_BEGINS (1970), or over an
+                // hour after now (a clock that was ahead).
+                db.execSQL(
+                    "INSERT OR REPLACE INTO price_history (scryfallId, day, at, eur, eurFoil, usd, usdFoil, usdEtched) " +
+                        "SELECT scryfallId, CAST(julianday(date(pricesAt / 1000, 'unixepoch', 'localtime')) - 2440587.5 AS INTEGER), pricesAt, " +
+                        "priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched FROM scans " +
+                        "WHERE scryfallId != '' AND pricesAt >= 1790812800000 AND pricesAt <= strftime('%s', 'now') * 1000 + 3600000 " +
+                        "AND COALESCE(priceEur, priceEurFoil, priceUsd, priceUsdFoil, priceUsdEtched) IS NOT NULL " +
+                        "ORDER BY pricesAt, (priceEur IS NOT NULL) + (priceEurFoil IS NOT NULL) + (priceUsd IS NOT NULL) + " +
+                        "(priceUsdFoil IS NOT NULL) + (priceUsdEtched IS NOT NULL)",
+                )
+                // What the others of that retrieval hold fills its gaps, as recording does.
+                db.execSQL(
+                    "UPDATE price_history SET " +
+                        "eur = COALESCE(eur, (SELECT MAX(priceEur) FROM scans s WHERE s.scryfallId = price_history.scryfallId AND s.pricesAt = price_history.at)), " +
+                        "eurFoil = COALESCE(eurFoil, (SELECT MAX(priceEurFoil) FROM scans s WHERE s.scryfallId = price_history.scryfallId AND s.pricesAt = price_history.at)), " +
+                        "usd = COALESCE(usd, (SELECT MAX(priceUsd) FROM scans s WHERE s.scryfallId = price_history.scryfallId AND s.pricesAt = price_history.at)), " +
+                        "usdFoil = COALESCE(usdFoil, (SELECT MAX(priceUsdFoil) FROM scans s WHERE s.scryfallId = price_history.scryfallId AND s.pricesAt = price_history.at)), " +
+                        "usdEtched = COALESCE(usdEtched, (SELECT MAX(priceUsdEtched) FROM scans s WHERE s.scryfallId = price_history.scryfallId AND s.pricesAt = price_history.at))",
+                )
             }
         }
 

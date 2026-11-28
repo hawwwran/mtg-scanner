@@ -94,7 +94,8 @@ import kotlinx.coroutines.launch
  * keeps the cards whose name matches ([search] open with that text). A deck is checked against
  * every format whenever it is shown (`docs/plans/legality.md`): its own format's result under the
  * title, the cards breaking it marked. A card swiped away is deleted with an Undo offer.
- * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its cover.
+ * [onScanInto] opens the scanner with this deck as the target, [onTakeCover] the camera for its
+ * cover, [onValueHistory] its value over time.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,18 +106,16 @@ fun DeckScreen(
     onOpenScan: (Long) -> Unit,
     onScanInto: () -> Unit,
     onTakeCover: () -> Unit,
+    onValueHistory: () -> Unit,
 ) {
     val context = LocalContext.current
     val container = rememberContainer()
     val decks = container.decks
     val deckFlow = remember(deckId) { deckId?.let { decks.observe(it) } ?: flowOf(null) }
     val deck: DeckEntity? by deckFlow.collectAsStateWithLifecycle(initialValue = null)
-    // The deck gone (deleted here or elsewhere): back to the list. Not before it was read once:
-    // null is also the flow's start. The delete dialog can't do this itself, it closes first.
-    var deckSeen by remember { mutableStateOf(false) }
-    LaunchedEffect(deck) {
-        if (deck != null) deckSeen = true else if (deckSeen) onBack()
-    }
+    // The deck gone (deleted here or elsewhere): back to the list. The delete dialog can't do
+    // this itself, it closes first.
+    LeaveWhenDeckGone(deckId, onBack)
     val scansFlow = remember(deckId) { decks.observeScans(deckId) }
     // Null until the first read, so the empty state doesn't flash.
     val loaded by scansFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -225,7 +224,13 @@ fun DeckScreen(
                         IconButton(onClick = { addingByName = true }) { Icon(Icons.Default.Search, contentDescription = "Add by name") }
                         IconButton(onClick = onScanInto) { Icon(Icons.Default.CameraAlt, contentDescription = "Scan into this $noun") }
                         if (deckId == null) {
-                            DeckMenuButton(null, deckName(null), files, onEmpty = { emptying = true }.takeIf { scans.isNotEmpty() })
+                            DeckMenuButton(
+                                null,
+                                deckName(null),
+                                files,
+                                onEmpty = { emptying = true }.takeIf { scans.isNotEmpty() },
+                                onValueHistory = onValueHistory,
+                            )
                         } else {
                             // Once the deck is read: its name goes into file names and messages.
                             deck?.let { d ->
@@ -240,6 +245,7 @@ fun DeckScreen(
                                     onTakeCover = onTakeCover,
                                     kind = d.deckKind,
                                     onChangeKind = { changingKind = true },
+                                    onValueHistory = onValueHistory,
                                 )
                             }
                         }

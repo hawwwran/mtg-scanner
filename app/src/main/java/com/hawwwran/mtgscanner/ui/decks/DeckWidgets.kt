@@ -84,6 +84,7 @@ import com.hawwwran.mtgscanner.ui.inBackground
 import com.hawwwran.mtgscanner.ui.rememberContainer
 import com.hawwwran.mtgscanner.ui.rememberIsShown
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -134,8 +135,9 @@ fun DeckNameDialog(title: String, initial: String, confirmLabel: String, onConfi
 }
 
 /**
- * ⋮ with a deck's or a binder's actions: Rename and Delete when given (Unsorted has neither, but
- * Empty), whether it counts in the sum over all decks ([inTotal], a deck's), its cover photo
+ * ⋮ with a deck's or a binder's actions: its value over time ([onValueHistory]), Rename and
+ * Delete when given (Unsorted has neither, but Empty), whether it counts in the sum over all
+ * decks ([inTotal], a deck's), its cover photo
  * (taken or retaken by [onTakeCover], removed here), moving it to the other list
  * ([onChangeKind]), then its files: export, decklist (to a file or the clipboard), import cards
  * into it. [deckId] null = Unsorted; [kind] null for it too.
@@ -153,6 +155,7 @@ fun DeckMenuButton(
     onTakeCover: (() -> Unit)? = null,
     kind: DeckKind? = null,
     onChangeKind: (() -> Unit)? = null,
+    onValueHistory: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val container = rememberContainer()
@@ -163,6 +166,7 @@ fun DeckMenuButton(
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck actions") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            onValueHistory?.let { item("Value history", it) }
             onRename?.let { item("Rename", it) }
             onDelete?.let { item("Delete", it) }
             onEmpty?.let { item("Empty", it) }
@@ -183,7 +187,9 @@ fun DeckMenuButton(
                     container.inBackground(context, "Couldn't remove the cover") { container.decks.setCover(deckId, null) }
                 }
             }
-            if (onRename != null || onDelete != null || onEmpty != null || inTotal != null || onTakeCover != null) HorizontalDivider()
+            if (onValueHistory != null || onRename != null || onDelete != null || onEmpty != null || inTotal != null || onTakeCover != null) {
+                HorizontalDivider()
+            }
             // A binder's list has no parts: a card list, not a decklist.
             val list = if (kind == DeckKind.BINDER) "card list" else "decklist"
             item("Export ${(kind ?: DeckKind.DECK).noun}…") { files.export(deckId, name) }
@@ -252,6 +258,20 @@ fun rememberDeck(deckId: Long?): DeckEntity? {
     val flow = remember(deckId) { deckId?.let(container.decks::observe) ?: flowOf(null) }
     val deck by flow.collectAsStateWithLifecycle(initialValue = null)
     return deck?.takeIf { it.id == deckId }
+}
+
+/**
+ * Calls [onGone] once the deck [deckId] is read and isn't there (deleted, here or elsewhere); never
+ * for Unsorted (null). Not before it is read: a flow starts with null too, and a saved "seen" flag
+ * met that start when the screen came back from one above it.
+ */
+@Composable
+fun LeaveWhenDeckGone(deckId: Long?, onGone: () -> Unit) {
+    if (deckId == null) return
+    val container = rememberContainer()
+    val flow = remember(deckId) { container.decks.observe(deckId).map { it != null } }
+    val exists by flow.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(exists) { if (exists == false) onGone() }
 }
 
 /**

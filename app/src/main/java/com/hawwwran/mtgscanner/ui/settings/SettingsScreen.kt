@@ -65,7 +65,9 @@ fun SettingsScreen(onBack: () -> Unit, onTrash: () -> Unit) {
     val exportAll = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ZIP)) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         container.inBackground(context, "Couldn't export") { backups.exportAll(uri) }
-            .then(container) { toast(context, "Exported everything (${count(it, "card")})") }
+            .then(container) {
+                toast(context, "Exported everything (${count(it.cards, "card")})" + if (it.withHistory) "" else ", without the price history: it couldn't be read")
+            }
     }
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult

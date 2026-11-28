@@ -6,8 +6,10 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.room.withTransaction
 import com.hawwwran.mtgscanner.data.db.DeckEntity
+import com.hawwwran.mtgscanner.data.db.PricePoint
 import com.hawwwran.mtgscanner.data.db.ScanDatabase
 import com.hawwwran.mtgscanner.data.db.ScanEntity
+import com.hawwwran.mtgscanner.data.db.ScanPrices
 import com.hawwwran.mtgscanner.data.db.TrashEntity
 import com.hawwwran.mtgscanner.data.scryfall.ScryfallCard
 import com.hawwwran.mtgscanner.recognition.FrameReading
@@ -38,12 +40,14 @@ enum class UpgradeResult { UPGRADED, KEPT_BY_HAND, GONE }
  * Updates of scan rows go through here, under [updates]: upgrade and changePrinting write
  * whole rows back. [scope] outlives the screens: it saves the user's finish picks.
  * [freshCards] fetches today's copies of printings by id, a batch at a time; [separateFoils]
- * the foil prices Scryfall lacks ([TcgplayerFoils.prices]).
+ * the foil prices Scryfall lacks ([TcgplayerFoils.prices]). Every price stored in a scan also
+ * goes into the [history].
  */
 class ScanRepository(
     private val db: ScanDatabase,
     private val photoDir: File,
     private val scope: CoroutineScope,
+    private val history: PriceHistory,
     private val freshCards: (Collection<String>) -> Flow<List<ScryfallCard>>,
     private val separateFoils: suspend (Collection<ScryfallCard>) -> Map<String, Double?> = { emptyMap() },
 ) {
@@ -146,7 +150,7 @@ class ScanRepository(
     /** What follows putting Scryfall's [cards] into scans, by an add or a new match. */
     private suspend fun stored(cards: List<ScryfallCard>) {
         rememberRules(cards)
-        fillSeparateFoils(cards)
+        scope.launch { pricedApartAndRecorded(cards) }
     }
 
     /**
@@ -162,22 +166,46 @@ class ScanRepository(
     }
 
     /**
-     * In the background, best effort: the foil price Scryfall lacks for a printing whose foil
-     * TCGplayer sells apart, onto the scans of [cards] just stored (their rows have Scryfall's
-     * prices, without it).
+     * In the background, best effort, as [refreshPrices] does it: the foil price Scryfall lacks for
+     * a printing whose foil TCGplayer sells apart, onto the scans of [cards] just stored (their rows
+     * have Scryfall's prices, without it), then their prices into the history with it. A foil
+     * whose TCGplayer product couldn't be read takes the price the printing's other scans hold
+     * (the new one too), as a refresh keeps it. Then every copy of the printing holds its newest
+     * retrieval's prices, as after a refresh, whose point the history has: the totals and the value
+     * charts' last point agree with it.
      */
-    private fun fillSeparateFoils(cards: List<ScryfallCard>) {
-        if (cards.none(::lacksFoilPrice)) return
-        scope.launch {
-            val prices = separateFoils(cards)
-            try {
-                updates.withLock {
-                    db.withTransaction { prices.forEach { (id, price) -> price?.let { dao.setSeparateFoilPrice(id, it) } } }
+    private suspend fun pricedApartAndRecorded(cards: List<ScryfallCard>) {
+        // A download: before the lock. Each step on its own, a failure in one not taking the next with it.
+        val separate = if (cards.any(::lacksFoilPrice)) quietly(TAG, "Separate foil prices not read") { separateFoils(cards) }.orEmpty() else emptyMap()
+        val printings = cards.map { it.id }
+        val usdFoils = quietly(TAG, "Separate foil prices or newest prices not kept") {
+            // Most adds have nothing to change: no lock, no write then.
+            if (cards.none(::lacksFoilPrice) && behind(printings).isEmpty()) {
+                return@quietly cards.associate { it.id to PriceColumns(it).usdFoil }
+            }
+            updates.withLock {
+                db.withTransaction {
+                    // A foil TCGplayer sells apart, not read now: the copies' price stands, as on a
+                    // refresh. Taken before the spread, which gives every copy the newest's prices.
+                    val kept = cards.filter { lacksFoilPrice(it) && it.id !in separate }.associate { it.id to dao.usdFoilOf(it.id) }
+                    spreadNewestLocked(printings)
+                    cards.associate { card ->
+                        val usdFoil = when {
+                            !lacksFoilPrice(card) -> PriceColumns(card).usdFoil
+                            card.id in separate -> separate[card.id]
+                            else -> kept[card.id]
+                        }
+                        // Read now (or kept): every copy of the printing holds it, as on a refresh.
+                        if (lacksFoilPrice(card)) usdFoil?.let { dao.setUsdFoil(card.id, it) }
+                        card.id to usdFoil
+                    }
                 }
-            } catch (e: SQLiteException) {
-                Log.w(TAG, "Separate foil prices not kept", e)
             }
         }
+        // The foil price goes with its card's retrieval, as the scans hold it. Known limit: for a
+        // copy the client cached on an earlier day, today's TCGplayer price is filed under that day.
+        // A write that failed left the new scan as stored, with Scryfall's prices: so the point.
+        history.recordQuietly(cards.mapNotNull { card -> PriceColumns(card).let { it.point(card, if (usdFoils == null) it.usdFoil else usdFoils[card.id]) } })
     }
 
     /**
@@ -372,17 +400,21 @@ class ScanRepository(
         freshCards(scryfallIds).collect { cards ->
             // Before the lock: a set's TCGplayer products are a download.
             val separate = separateFoils(cards)
-            updates.withLock {
+            val points = updates.withLock {
                 db.withTransaction {
-                    cards.forEach { card ->
+                    cards.mapNotNull { card ->
                         val p = PriceColumns(card)
                         val keepUsdFoil = lacksFoilPrice(card) && card.id !in separate
-                        dao.setPrices(card.id, p.eur, p.eurFoil, p.usd, p.usdFoil ?: separate[card.id], keepUsdFoil, p.usdEtched, card.fetchedAt)
+                        val usdFoil = p.usdFoil ?: separate[card.id]
+                        dao.setPrices(card.id, p.eur, p.eurFoil, p.usd, usdFoil, keepUsdFoil, p.usdEtched, card.fetchedAt)
+                        // A kept foil price stands today as the scans show it: the point says so too.
+                        p.point(card, if (keepUsdFoil) dao.usdFoilOf(card.id) else usdFoil)
                     }
                 }
             }
             // Apart from the prices: a failure here mustn't take the batch's prices with it.
             rememberRules(cards)
+            history.recordQuietly(points)
             refreshed += cards.size
         }
         return refreshed
@@ -460,10 +492,14 @@ class ScanRepository(
      * Back from the bin; returns the deck it went into ([Unsorted] for none, also when its deck is
      * gone), null when it is no longer there (restored or emptied meanwhile).
      */
-    suspend fun restoreFromTrash(scanId: Long): Restored? = updates.withLock {
-        // Read and restored under one lock: a second tap finds it gone instead of failing the insert.
-        val scan = trash.get(scanId)?.let(::trashed)?.scan ?: return@withLock null
-        restoreLocked(scan)
+    suspend fun restoreFromTrash(scanId: Long): Restored? {
+        val (scan, into) = updates.withLock {
+            // Read and restored under one lock: a second tap finds it gone instead of failing the insert.
+            val scan = trash.get(scanId)?.let(::trashed)?.scan ?: return@withLock null
+            scan to restoreLocked(scan)
+        } ?: return null
+        scope.launch { afterRestore(scan) }
+        return into
     }
 
     /** Where a restored card went: its deck's name, or null for Unsorted. */
@@ -486,6 +522,19 @@ class ScanRepository(
         withContext(Dispatchers.IO) { gone.flatMap { scanFiles(it.photoPath) }.forEach { it.delete() } }
     }
 
+    /** Copies of these printings behind their newest retrieval take its prices; under the lock, in a transaction. */
+    private suspend fun spreadNewestLocked(printings: Collection<String>) {
+        behind(printings).forEach {
+            dao.setPricesOf(it.id, it.priceEur, it.priceEurFoil, it.priceUsd, it.priceUsdFoil, it.priceUsdEtched, it.pricesAt)
+        }
+    }
+
+    /** [behindNewest] over these printings' copies, a query per batch (SQLite's argument limit). */
+    private suspend fun behind(printings: Collection<String>): List<ScanPrices> {
+        val now = System.currentTimeMillis()
+        return printings.distinct().chunked(SPREAD_BATCH).flatMap { behindNewest(dao.pricesOf(it), now) }
+    }
+
     /**
      * [block] in one transaction under the update lock: an import's deletes and inserts don't
      * interleave with an upgrade or a printing change writing a whole row back.
@@ -495,7 +544,18 @@ class ScanRepository(
     /** Puts a removed scan back as it was, same id, out of the bin; in Unsorted if its deck went meanwhile. */
     suspend fun restore(scan: ScanEntity) {
         updates.withLock { restoreLocked(scan) }
+        // In the background: the scanner's Undo waits for this under its own lock.
+        scope.launch { afterRestore(scan) }
     }
+
+    /**
+     * A card deleted before the history began has none: its stored prices start it, so the value
+     * charts count it as the deck's total does. After the restore's transaction: a failure here
+     * mustn't roll it back.
+     */
+    // Its prices stay those it was stored with until its printing's next refresh or add, as an
+    // import's do: nothing new is learned by restoring it.
+    private suspend fun afterRestore(scan: ScanEntity) = history.recordQuietly(listOfNotNull(scan.pricePoint()), onlyNew = true)
 
     private suspend fun restoreLocked(scan: ScanEntity): Restored = db.withTransaction {
         // The deck looked up first, not a failed insert caught: inside a transaction that failure
@@ -540,12 +600,25 @@ class ScanRepository(
         const val TAG = "ScanRepository"
         const val MAX_PHOTO_SIDE = 2000
         const val ORPHAN_MIN_AGE_MS = 10 * 60_000L
+
+        /** Printings per query: SQLite takes a limited number of arguments (999 on older versions). */
+        const val SPREAD_BATCH = 500
         val trashJson = Json { ignoreUnknownKeys = true }
     }
 }
 
 /** [count] copies of [card] in a deck file's [board]; [exact] when the file named the printing; [finish] when it said foil. */
 class ImportedCard(val card: ScryfallCard, val exact: Boolean, val count: Int, val board: Board, val finish: Finish?)
+
+/**
+ * The copies of each printing in [rows] whose prices are older than the printing's newest
+ * retrieval, with that retrieval's prices: what a refresh would leave them with. A time after
+ * [now] (a clock that was ahead) is no retrieval to take them from.
+ */
+fun behindNewest(rows: List<ScanPrices>, now: Long): List<ScanPrices> = rows.groupBy { it.scryfallId }.values.flatMap { copies ->
+    val newest = copies.filter { it.pricesAt <= now }.maxWithOrNull(compareBy({ it.pricesAt }, { it.id })) ?: return@flatMap emptyList()
+    copies.filter { it.pricesAt < newest.pricesAt }.map { newest.copy(id = it.id) }
+}
 
 /** How long Recently deleted keeps a card. */
 const val TRASH_DAYS = 30L
@@ -577,6 +650,10 @@ private class PriceColumns(card: ScryfallCard) {
     val usd = card.prices.usd?.toDoubleOrNull()
     val usdFoil = card.prices.usdFoil?.toDoubleOrNull()
     val usdEtched = card.prices.usdEtched?.toDoubleOrNull()
+
+    /** These prices of [card], as fetched, for the price history; [usdFoil] when priced apart or kept. */
+    fun point(card: ScryfallCard, usdFoil: Double? = this.usdFoil): PricePoint? =
+        pricePoint(card.id, card.fetchedAt, eur, eurFoil, usd, usdFoil, usdEtched)
 }
 
 private fun ScanEntity.withMatch(found: Resolution.Found): ScanEntity {

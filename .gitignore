@@ -11,6 +11,8 @@ app/build/
 build/
 *.apk
 *.keystore
+# Signing keystores stay out of the repository
+*.jks
 
 # Python tooling: venv and downloaded/derived image data
 tools/.venv/
