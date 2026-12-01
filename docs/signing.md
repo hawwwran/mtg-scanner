@@ -37,6 +37,13 @@ Neither is in the repository or on GitHub. Releases are built and signed on this
 by the release script (`.project-manager/release`), which checks the certificate before anything
 is pushed.
 
+## Google's developer verification
+
+The package name `com.hawwwran.mtgscanner` has to be registered with the certificate SHA-256
+above in Google's Android developer verification (the Packages page of the developer console).
+Where that is enforced, a certified phone installs an unregistered app only through Android's
+"advanced flow" or over adb. A new key needs a new registration.
+
 ## Checking a build
 
 ```bash
@@ -69,19 +76,22 @@ Either way the answer is a new key:
    with the new password and stop. Out of the checkout, not renamed in place: `.gitignore`
    does not cover a name like `keystore.jks.old`.
 2. Generate the new key. The password goes to keytool through the environment, not on its
-   command line. The last lines print the new certificate's dates and SHA-256 and, once, the
-   password; when keytool fails, no password is printed:
+   command line. The umask makes keytool create the keystore private (mode 600). The
+   parentheses run it all in a subshell, so neither the umask nor `MTG_NEW_PASSWORD` stays
+   set afterwards. The last lines print the new certificate's dates and SHA-256 and, once,
+   the password; when keytool fails, no password is printed:
 
    ```bash
-   export MTG_NEW_PASSWORD=$(openssl rand -hex 24)
-   keytool -genkeypair -keystore keystore.jks -storetype PKCS12 -alias mtg-scanner \
-       -keyalg RSA -keysize 4096 -validity 10000 \
-       -dname "CN=MTG Scanner, O=hawwwran" -storepass:env MTG_NEW_PASSWORD &&
-       chmod 600 keystore.jks &&
-       keytool -list -v -keystore keystore.jks -storepass:env MTG_NEW_PASSWORD |
-           grep -E 'Valid from|SHA256:' &&
-       echo "$MTG_NEW_PASSWORD"
-   unset MTG_NEW_PASSWORD
+   (
+       umask 077
+       export MTG_NEW_PASSWORD=$(openssl rand -hex 24)
+       keytool -genkeypair -keystore keystore.jks -storetype PKCS12 -alias mtg-scanner \
+           -keyalg RSA -keysize 4096 -validity 10000 \
+           -dname "CN=MTG Scanner, O=hawwwran" -storepass:env MTG_NEW_PASSWORD &&
+           keytool -list -v -keystore keystore.jks -storepass:env MTG_NEW_PASSWORD |
+               grep -E 'Valid from|SHA256:' &&
+           echo "$MTG_NEW_PASSWORD"
+   )
    ```
 
 3. Put the password into `MTG_KEYSTORE_PASSWORD` and `MTG_KEY_PASSWORD` in
@@ -92,4 +102,5 @@ Either way the answer is a new key:
    form, into the expected output under "Checking a build"; the table also takes the file's
    SHA-256 (`sha256sum keystore.jks`) and the dates. Commit and push: a release runs the
    pushed script.
-5. Release, and have every phone move its collection to the new build with a full backup.
+5. Register the package name with the new certificate with Google, release, and have every
+   phone move its collection to the new build with a full backup.
