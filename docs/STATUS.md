@@ -379,8 +379,7 @@ Last updated: 2026-11-28
   ahead delays the automatic checks until the clock passes it; the first Install downloads before
   asking for the right to install apps; a ready APK the system cleared from the cache isn't
   noticed before the installer; `check` verifies the store password only, not `MTG_KEY_ALIAS` /
-  `MTG_KEY_PASSWORD`; `docs/signing.md`'s new-key snippet puts the password on the command line
-  and doesn't save it; after a key change, old installs keep offering a release Android refuses.
+  `MTG_KEY_PASSWORD`; after a key change, old installs keep offering a release Android refuses.
 
 - Tokens part (user, 2026-11-28: "automatically put tokens in new section Tokens in the deck ... star
   trek commander ... still says it's not legal commander"). A deck's tokens, emblems and helper
